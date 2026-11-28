@@ -134,11 +134,11 @@ export const toolName: McpTool = {
 
 ### Security Features
 
-- **Encryption**: Set `WECHAT_MCP_SECRET_KEY` environment variable to enable AES-256 encryption for sensitive fields (app_secret, token, encoding_aes_key, access_token). Encrypted values are stored with `enc:` prefix in the database.
-- **CORS**: Configure `CORS_ORIGIN` as comma-separated whitelist for SSE mode (e.g., `https://domain1.com,https://domain2.com`). **Never use `*` in production**.
-- **Input Validation**: All tool inputs validated with Zod schemas; HTML content sanitized using `sanitizeHtmlContent()` to remove script tags, iframes, and event handlers
+- **Encryption**: AES-256 encryption is always on. Set `WECHAT_MCP_SECRET_KEY` to override the auto-generated key (otherwise `data/.secret-key` is created with 0600). Encrypted values are stored with `enc:` prefix in the database.
+- **CORS**: Configure `CORS_ORIGIN` as comma-separated whitelist for the HTTP and SSE transports (e.g., `https://domain1.com,https://domain2.com`). **Never use `*` in production**.
+- **Input Validation**: All tool inputs validated with Zod schemas; HTML content sanitized using `sanitizeHtmlContent()` to remove script/iframe/embed/object tags (attribute-level JS is left to WeChat's own editor stripping)
 - **Log Sanitization**: Error logs only include status codes/messages, never full response bodies or sensitive data (see `src/wechat/api-client.ts` response interceptor)
-- **Token Management**: Access tokens auto-refresh 1 minute before expiry; uses a promise lock (`refreshPromise`) to prevent concurrent refresh attempts
+- **Token Management**: Access tokens auto-refresh 5 minutes before expiry; uses a promise lock (`refreshPromise`) to prevent concurrent refresh attempts
 - **File Type Whitelisting**: Media uploads validated against `ALLOWED_MEDIA_TYPES` whitelist in `utils/validation.ts`
 
 ### Storage Schema
@@ -176,14 +176,14 @@ Rules when changing this:
 ## Important Implementation Notes
 
 - **Module System**: Uses ES modules (`"type": "module"` in package.json) - **must use `.js` extensions in all imports**
-- **TypeScript Config**: Two configs - `tsconfig.json` for dev (looser checks), `tsconfig.prod.json` for production builds (stricter)
+- **TypeScript Config**: Two configs - `tsconfig.json` for dev, `tsconfig.prod.json` for production builds (same checks; strips comments/source maps)
 - **Path Aliases**: `@/*` maps to `./src/*` (configured in tsconfig.json) - use this for cleaner imports
-- **Error Handling**: WeChat API errors always include `errcode` and `errmsg` fields; errors are logged but not exposed in full to prevent data leakage
+- **Error Handling**: Business errors are HTTP 200 with `errcode`/`errmsg`; transport, WAF and gateway failures are non-2xx (or have no response) and carry no errcode. The response interceptor rewrites those messages to say whether the call may have taken effect; response bodies and `access_token` are never included in logs or errors.
 - **Media Uploads**: Use `form-data` library for multipart uploads; the API client handles the multipart construction
 - **CLI Executable**: The `postbuild` script ensures `dist/src/cli.js` has executable permissions (`chmod +x`)
 - **API Client Pattern**: The `WechatApiClient` class has automatic token injection via request interceptor - never manually add `access_token` to URLs
 - **Storage**: SQLite database at `./data/wechat-mcp.db` (auto-created on first run); the `data/` directory is gitignored
-- **Testing**: No Jest/Vitest suite exists. `npm test` runs `build:prod` then `test-tools.js`, which asserts tool registration (count/uniqueness/handler) and the stdio log-channel contract. `npm run verify` runs `scripts/verify-upgrade.mjs` (draft field mapping, cross-field validation, statistics date guard, publish status mapping)
+- **Testing**: No Jest/Vitest suite exists. `npm test` runs `build:prod`, `test-tools.js` (tool registration, read/write separation, stdio log channel) and the in-process checks in `scripts/verify-upgrade.mjs` / `verify-api-normalization.mjs`. `npm run verify` also runs `verify-mcp-protocol.mjs` and `verify-http-transport.mjs`, which spawn the real CLI against a temporary `DB_PATH` (never the developer's `./data/wechat-mcp.db`).
 
 ## Testing & Quality
 
@@ -193,10 +193,12 @@ Rules when changing this:
 
 ## Environment Variables
 
-- `NODE_ENV` - Development/production mode (affects some logging behavior)
-- `DEBUG` - Enable debug logging (set to `true` or `1`)
-- `CORS_ORIGIN` - Comma-separated CORS whitelist for SSE mode (e.g., `https://domain1.com,https://domain2.com`)
-- `WECHAT_MCP_SECRET_KEY` - AES encryption key for sensitive data storage (optional but strongly recommended for production)
+- `LOG_LEVEL` - `TRACE` | `DEBUG` | `INFO` | `WARN` | `ERROR` | `SILENT` (default `INFO`)
+- `MCP_HTTP_TOKEN` - Bearer token required by the HTTP transport
+- `CORS_ORIGIN` - Comma-separated CORS whitelist for the HTTP and SSE transports (e.g., `https://domain1.com,https://domain2.com`)
+- `WECHAT_MCP_SECRET_KEY` - AES encryption key override (otherwise `data/.secret-key` is auto-generated)
+- `WECHAT_MCP_SECRET_KEY_FILE` - Path to a file containing the encryption key
+- `WECHAT_STABLE_TOKEN` - `true`/`1` to use `/cgi-bin/stable_token` instead of the legacy token endpoint
 - `DB_PATH` - Custom database path (default: `./data/wechat-mcp.db`)
 
 ## Common Patterns
@@ -213,7 +215,7 @@ Rules when changing this:
 3. Define your Zod schema (reuse existing schemas from `utils/validation.ts` when possible)
 4. Export the tool implementing `McpTool` interface
 5. Add to the `mcpTools` array in `src/mcp-tool/tools/index.ts`
-6. **Register its annotations in `TOOL_ANNOTATIONS`** (same file). Required: `title`, `readOnlyHint`, `destructiveHint`. Anthropic connector review treats a missing annotation as a pass/fail failure. `npm test` fails if a tool has no annotation entry.
+6. **Register public-tool annotations in `PUBLIC_ANNOTATIONS`** (public-tools.ts). Required: `title`, `readOnlyHint`, `destructiveHint`; `npm test` fails if a public tool has no annotation entry. `TOOL_ANNOTATIONS` in `tools/index.ts` is the implementation-layer table and is not currently consumed.
 
 **Tool annotations**: `readOnlyHint: true` for tools that never modify remote data; `destructiveHint: true` for tools that can delete or overwrite existing remote content (as opposed to purely additive operations). These drive Claude's auto-permission behavior — read-only tools skip per-call confirmation, destructive tools always prompt.
 
