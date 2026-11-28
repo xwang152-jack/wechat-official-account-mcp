@@ -8,6 +8,14 @@ const remarkSchema = z.string().max(50, '备注名不能超过50个字符').opti
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式不正确，应为YYYY-MM-DD');
 const langSchema = z.enum(['zh_CN', 'zh_TW', 'en']);
 
+// datacube 用户数据接口限制：日期跨度最多 7 天（含首尾）
+function assertSevenDaySpan(action: string, beginDate: string, endDate: string) {
+  const span = Math.round((Date.parse(endDate) - Date.parse(beginDate)) / 86400000) + 1;
+  if (span > 7) {
+    throw new Error(`${action} 的日期跨度最多 7 天（当前 ${beginDate} ~ ${endDate}）`);
+  }
+}
+
 // 用户工具参数 Schema
 const userToolSchema = z.object({
   action: z.enum([
@@ -142,6 +150,7 @@ export const userMcpTool: McpTool = {
         if (!validated.beginDate || !validated.endDate) {
           throw new Error('get_user_summary 需要 beginDate 和 endDate 参数');
         }
+        assertSevenDaySpan('get_user_summary', validated.beginDate, validated.endDate);
 
         const result = await apiClient.getUserSummary(validated.beginDate, validated.endDate);
         const items = result.list.map(item => ({
@@ -165,6 +174,7 @@ export const userMcpTool: McpTool = {
         if (!validated.beginDate || !validated.endDate) {
           throw new Error('get_user_cumulate 需要 beginDate 和 endDate 参数');
         }
+        assertSevenDaySpan('get_user_cumulate', validated.beginDate, validated.endDate);
 
         const result = await apiClient.getUserCumulate(validated.beginDate, validated.endDate);
         const items = result.list.map(item => ({

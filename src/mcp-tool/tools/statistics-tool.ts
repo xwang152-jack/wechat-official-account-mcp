@@ -42,6 +42,14 @@ const SINGLE_DAY_ACTIONS: readonly string[] = [
   'get_article_total_detail',
 ];
 
+// 文档给出最大日期跨度的旧接口（含首尾）
+const MAX_SPAN_DAYS: Record<string, number> = {
+  get_biz_summary: 30,
+  get_interface_summary: 30,
+  get_interface_summary_hour: 1,
+  get_upstream_message: 7,
+};
+
 function parseStatisticsParams(params: unknown) {
   return z.object({
     action: z.enum(STATISTICS_ACTIONS),
@@ -60,6 +68,14 @@ function assertDateRange(action: string, beginDate?: string, endDate?: string): 
       `${action} 为「发表内容」接口，日期范围仅支持查询 1 天。` +
       `请将 beginDate 与 endDate 设为同一天（当前为 ${beginDate} ~ ${endDate}）`
     );
+  }
+
+  const maxSpan = MAX_SPAN_DAYS[action];
+  if (maxSpan !== undefined) {
+    const span = Math.round((Date.parse(endDate) - Date.parse(beginDate)) / 86400000) + 1;
+    if (span > maxSpan) {
+      throw new Error(`${action} 的日期跨度最多 ${maxSpan} 天（当前 ${beginDate} ~ ${endDate}）`);
+    }
   }
 
   return [beginDate, endDate];
@@ -236,6 +252,10 @@ export const statisticsMcpTool: McpTool = {
               readDeliveryRate: d.read_delivery_rate ?? null,
               readFinishRate: d.read_finish_rate ?? null,
               readAvgActivetime: d.read_avg_activetime ?? null,
+              jumpPositions: (d.read_jump_position ?? []).map(p => ({
+                position: p.position,
+                rate: p.rate,
+              })),
             })),
           })),
           note: '每篇内容仅统计发表日期起 30 天内的数据',
@@ -334,7 +354,7 @@ export const statisticsMcpTool: McpTool = {
           count: result.list.length,
           items: result.list.map(item => ({
             refDate: item.ref_date,
-            sharePage: item.share_page ?? null,
+            shareScene: item.share_scene ?? null,
             shareUser: item.share_user ?? null,
             shareCount: item.share_count ?? null,
           })),
@@ -370,8 +390,8 @@ export const statisticsMcpTool: McpTool = {
             refDate: item.ref_date,
             callbackCount: item.callback_count ?? null,
             failCount: item.fail_count ?? null,
-            totalTime: item.total_time ?? null,
-            maxTime: item.max_time ?? null,
+            totalTimeCost: item.total_time_cost ?? null,
+            maxTimeCost: item.max_time_cost ?? null,
           })),
         });
       }
@@ -383,8 +403,8 @@ export const statisticsMcpTool: McpTool = {
           refHour: item.ref_hour ?? null,
           callbackCount: item.callback_count ?? null,
           failCount: item.fail_count ?? null,
-          totalTime: item.total_time ?? null,
-          maxTime: item.max_time ?? null,
+          totalTimeCost: item.total_time_cost ?? null,
+          maxTimeCost: item.max_time_cost ?? null,
         }));
 
         return jsonResult({

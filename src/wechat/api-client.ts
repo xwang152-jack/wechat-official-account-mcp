@@ -508,15 +508,7 @@ export class WechatApiClient {
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getusersummary', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get user summary failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getusersummary', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get user summary:', (error as any)?.message ?? String(error));
       throw error;
@@ -533,15 +525,7 @@ export class WechatApiClient {
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getusercumulate', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get user cumulate failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getusercumulate', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get user cumulate:', (error as any)?.message ?? String(error));
       throw error;
@@ -1039,6 +1023,30 @@ export class WechatApiClient {
     }
   }
 
+  /**
+   * 获取永久素材：图片/语音/缩略图返回二进制内容，图文/视频返回 JSON。
+   * 用 arraybuffer 接收并按 Content-Type 判断，不把二进制当 JSON 解析。
+   */
+  async getPermanentMaterial(mediaId: string): Promise<Record<string, any> | { binary: true }> {
+    const response = await this.httpClient.post(
+      '/cgi-bin/material/get_material',
+      { media_id: mediaId },
+      { responseType: 'arraybuffer' },
+    );
+    const contentType = String(response.headers?.['content-type'] ?? '');
+    const text = Buffer.from(response.data as ArrayBuffer).toString('utf8');
+
+    if (contentType.includes('json') || /^\s*\{/.test(text)) {
+      const parsed = JSON.parse(text);
+      if (parsed.errcode && parsed.errcode !== 0) {
+        throw new Error(`Get material failed: ${parsed.errmsg} (${parsed.errcode})`);
+      }
+      return parsed;
+    }
+
+    return { binary: true };
+  }
+
   // ==================== 数据统计 API ====================
 
   /**
@@ -1061,15 +1069,7 @@ export class WechatApiClient {
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getarticlesummary', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get article summary failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getarticlesummary', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get article summary:', (error as any)?.message ?? String(error));
       throw error;
@@ -1100,15 +1100,7 @@ export class WechatApiClient {
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getarticletotal', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get article total failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getarticletotal', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get article total:', (error as any)?.message ?? String(error));
       throw error;
@@ -1134,15 +1126,7 @@ export class WechatApiClient {
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getuserread', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get user read failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getuserread', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get user read:', (error as any)?.message ?? String(error));
       throw error;
@@ -1156,21 +1140,13 @@ export class WechatApiClient {
   async getUserShare(beginDate: string, endDate: string): Promise<{
     list: Array<{
       ref_date: string;
-      share_page: number;
+      share_scene: number;
       share_user: number;
       share_count: number;
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getusershare', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get user share failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getusershare', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get user share:', (error as any)?.message ?? String(error));
       throw error;
@@ -1189,15 +1165,7 @@ export class WechatApiClient {
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getupstreammsg', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get upstream message failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getupstreammsg', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get upstream message:', (error as any)?.message ?? String(error));
       throw error;
@@ -1212,20 +1180,12 @@ export class WechatApiClient {
       ref_date: string;
       callback_count: number;
       fail_count: number;
-      total_time: number;
-      max_time: number;
+      total_time_cost: number;
+      max_time_cost: number;
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getinterfacesummary', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get interface summary failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getinterfacesummary', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get interface summary:', (error as any)?.message ?? String(error));
       throw error;
@@ -1241,20 +1201,12 @@ export class WechatApiClient {
       ref_hour: number;
       callback_count: number;
       fail_count: number;
-      total_time: number;
-      max_time: number;
+      total_time_cost: number;
+      max_time_cost: number;
     }>;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getinterfacesummaryhour', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get interface summary hour failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getinterfacesummaryhour', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get interface summary hour:', (error as any)?.message ?? String(error));
       throw error;
@@ -1279,15 +1231,7 @@ export class WechatApiClient {
     is_delay: boolean;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getarticleread', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get article read failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getarticleread', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get article read:', (error as any)?.message ?? String(error));
       throw error;
@@ -1307,15 +1251,7 @@ export class WechatApiClient {
     is_delay: boolean;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getarticleshare', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get article share failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getarticleshare', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get article share:', (error as any)?.message ?? String(error));
       throw error;
@@ -1344,15 +1280,7 @@ export class WechatApiClient {
     is_delay: boolean;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getbizsummary', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get biz summary failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getbizsummary', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get biz summary:', (error as any)?.message ?? String(error));
       throw error;
@@ -1384,20 +1312,13 @@ export class WechatApiClient {
         read_delivery_rate: number;
         read_finish_rate: number;
         read_avg_activetime: number;
+        read_jump_position?: Array<{ position: number; rate: number }>;
       }>;
     }>;
     is_delay: boolean;
   }> {
     try {
-      const response = await this.httpClient.get('/cgi-bin/datacube/getarticletotaldetail', {
-        params: { begin_date: beginDate, end_date: endDate }
-      });
-
-      if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Get article total detail failed: ${response.data.errmsg} (${response.data.errcode})`);
-      }
-
-      return response.data;
+      return await this.postDatacube('getarticletotaldetail', beginDate, endDate);
     } catch (error) {
       logger.error('Failed to get article total detail:', (error as any)?.message ?? String(error));
       throw error;
