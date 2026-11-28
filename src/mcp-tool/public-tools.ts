@@ -43,5 +43,5 @@ export const SERVER_INSTRUCTIONS = [
   '   先用 `search_actions` 按关键词检索得到动作 ID，再用 `execute_read_action`（只读）或',
   '   `execute_write_action`（写入）执行。',
   '3. 只读工具不会修改任何数据；写入工具会改变公众号上的内容，其中标记为破坏性的操作不可逆。',
-  '所有工具返回 JSON。首次使用需先配置凭据：search_actions 检索 "认证"，再用 execute_write_action 执行 `wechat_auth.configure`。',
+  '成功时返回 JSON；失败时返回以 "Error:" 开头的文本。凭据在启动时通过 CLI 参数或环境提供，可用 wechat_auth.get_config 核对当前配置。',
 ].join('\n');

@@ -1,4 +1,5 @@
 import express from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { InitTransportServerFunction } from '../shared/index.js';
 import { AuthManager, createAuthManager } from '../../auth/auth-manager.js';
@@ -27,6 +28,21 @@ export const initHttpServer: InitTransportServerFunction = async (
   // 微信图文正文可能较大，放宽请求体上限
   app.use(express.json({ limit: '4mb' }));
 
+  // body-parser 的错误在鉴权前触发；默认处理会回 HTML 堆栈（含服务器路径），这里改成 JSON-RPC
+  app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const type = err?.type;
+    if (type === 'entity.parse.failed' || type === 'entity.too.large') {
+      const tooLarge = type === 'entity.too.large';
+      res.status(tooLarge ? 413 : 400).json({
+        jsonrpc: '2.0',
+        error: { code: tooLarge ? -32000 : -32700, message: tooLarge ? 'Request body too large' : 'Parse error' },
+        id: null,
+      });
+      return;
+    }
+    next(err);
+  });
+
   // ---- CORS ----
   // 生产环境必须显式配置 CORS_ORIGIN（逗号分隔白名单）；未配置时仅允许同源访问，
   // 不使用通配符，避免任意站点携带凭据调用本服务。
@@ -41,7 +57,7 @@ export const initHttpServer: InitTransportServerFunction = async (
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, MCP-Protocol-Version, Last-Event-ID, Mcp-Session-Id');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -66,9 +82,10 @@ export const initHttpServer: InitTransportServerFunction = async (
       return;
     }
     const header = req.headers.authorization ?? '';
-    const presented = header.startsWith('Bearer ') ? header.slice(7) : '';
+    const presented = Buffer.from(header.startsWith('Bearer ') ? header.slice(7) : '');
+    const expected = Buffer.from(httpToken);
     // 定长比较，避免计时侧信道
-    if (presented.length !== httpToken.length || presented !== httpToken) {
+    if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
       logger.warn('Rejected HTTP request with missing or invalid bearer token');
       res.status(401).json({ error: 'unauthorized' });
       return;
@@ -186,8 +203,9 @@ export const initHttpServer: InitTransportServerFunction = async (
       });
 
       res.on('close', () => {
-        void transport.close();
-        void authManager?.dispose();
+        transport.close().catch((e) => logger.error('Failed to close transport:', e));
+        const am = authManager;
+        if (am) am.dispose().catch((e) => logger.error('Failed to dispose AuthManager:', e));
       });
 
       await mcpServer.connect(transport);

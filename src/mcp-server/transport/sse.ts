@@ -1,7 +1,6 @@
 import express from 'express';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { InitTransportServerFunction } from '../shared/index.js';
-import { AuthManager } from '../../auth/auth-manager.js';
 import { logger } from '../../utils/logger.js';
 
 export const initSSEServer: InitTransportServerFunction = async (
@@ -42,8 +41,6 @@ export const initSSEServer: InitTransportServerFunction = async (
   });
 
   // 保存 authManager 引用用于优雅关闭
-  let authManager: AuthManager | null = null;
-
   app.get('/sse', async (req, res) => {
     try {
       res.writeHead(200, {
@@ -56,7 +53,6 @@ export const initSSEServer: InitTransportServerFunction = async (
       const transport = new SSEServerTransport("/messages", res);
       const result = await getNewServer(options);
       const mcpServer = result.mcpServer;
-      authManager = result.authManager;
 
       await mcpServer.connect(transport);
 
@@ -64,6 +60,7 @@ export const initSSEServer: InitTransportServerFunction = async (
         try {
           logger.info('SSE connection connection closed, cleaning up...');
           await mcpServer.close();
+          await result.authManager.dispose();
         } catch (error) {
           logger.error('Error during SSE cleanup:', error);
         }
@@ -99,9 +96,6 @@ export const initSSEServer: InitTransportServerFunction = async (
     logger.info(`[SSEServerTransport] Received ${signal}, shutting down gracefully...`);
 
     try {
-      if (authManager) {
-        await authManager.dispose();
-      }
       server.close(() => {
         logger.info('HTTP server closed');
         process.exit(0);
