@@ -123,8 +123,8 @@ export const massSendMcpTool: McpTool = {
           if (!validated.toUser || validated.toUser.length === 0) {
             throw new Error('send_by_openid 操作需要 toUser 参数（OpenID数组）');
           }
-          if (validated.toUser.length > 10000) {
-            throw new Error('OpenID列表长度不能超过10000');
+          if (validated.toUser.length < 2 || validated.toUser.length > 10000) {
+            throw new Error('OpenID列表长度必须在 2~10000 之间');
           }
           if (!validated.msgtype) {
             throw new Error('send_by_openid 操作需要 msgtype 参数');
@@ -230,11 +230,11 @@ export const massSendMcpTool: McpTool = {
             data.wxcard = { cardId: validated.mediaId };
           }
 
-          const result = await apiClient.previewMassMessage(data);
+          await apiClient.previewMassMessage(data);
 
           return jsonResult({
             action: 'preview',
-            msgId: result.msgId ?? null,
+            previewed: true,
             previewToUser: validated.previewToUser,
             msgType: validated.msgtype
           });

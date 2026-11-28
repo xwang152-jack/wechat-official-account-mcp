@@ -1016,10 +1016,16 @@ export class WechatApiClient {
       time: number;
       text: string;
     }>;
+    msgid: number;
+    number: number;
     errmsg: string;
     errcode: number;
   }> {
     try {
+      if (endTime - startTime > 86400) {
+        throw new Error('客服聊天记录单次最多查询 24 小时（endTime - startTime ≤ 86400 秒）');
+      }
+
       const data: any = {
         starttime: startTime,
         endtime: endTime
@@ -1027,13 +1033,19 @@ export class WechatApiClient {
       if (msgId !== undefined) data.msgid = msgId;
       if (number !== undefined) data.number = number;
 
-      const response = await this.httpClient.post('/custommsg/get_records', data);
+      const response = await this.httpClient.post('/customservice/msgrecord/getmsglist', data);
 
       if (response.data.errcode && response.data.errcode !== 0) {
         throw new Error(`Get custom message records failed: ${response.data.errmsg} (${response.data.errcode})`);
       }
 
-      return response.data;
+      return {
+        records: response.data.recordlist ?? [],
+        msgid: response.data.msgid ?? 0,
+        number: response.data.number ?? 0,
+        errcode: response.data.errcode ?? 0,
+        errmsg: response.data.errmsg ?? 'ok',
+      };
     } catch (error) {
       logger.error('Failed to get custom message records:', (error as any)?.message ?? String(error));
       throw error;
@@ -1406,24 +1418,29 @@ export class WechatApiClient {
       // 微信返回的是完全不同名的 snake_case 结构，必须显式映射，
       // 否则工具层读到的每个字段都是 undefined
       const raw = response.data;
+      const defaultReply = raw.message_default_autoreply_info;
       return {
-        isAddFriendReply: !!raw.is_add_friend_reply,
-        isAutoReply: !!raw.is_autoreply,
+        isAddFriendReply: !!raw.is_add_friend_reply_open,
+        isAutoReply: !!raw.is_autoreply_open,
         addFriendReplyInfo: raw.add_friend_autoreply_info
           ? { type: raw.add_friend_autoreply_info.type, content: raw.add_friend_autoreply_info.content }
           : undefined,
-        defaultMessageReplyInfoList: (raw.message_default_autoreply_info?.default_reply_list ?? []).map((r: any) => ({
-          type: r.type,
-          content: r.content,
-        })),
-        keywordAutoreplyInfoList: (raw.keyword_autoreply_info?.list ?? []).map((k: any) => ({
-          keyword: k.keyword,
-          matchMode: k.match_mode,
-          replyListInfo: (k.reply_list_info ?? []).map((r: any) => ({
-            type: r.type,
-            content: r.news_info ? r.news_info.list?.[0]?.title ?? '' : r.content,
-          })),
-        })),
+        // 文档里默认回复是单个对象，不是 default_reply_list
+        defaultMessageReplyInfoList: defaultReply
+          ? [{ type: defaultReply.type, content: defaultReply.content }]
+          : [],
+        // 关键字在 keyword_list_info[] 里，match_mode 是 "contain"/"equal" 字符串
+        keywordAutoreplyInfoList: (raw.keyword_autoreply_info?.list ?? []).map((k: any) => {
+          const kw = k.keyword_list_info?.[0];
+          return {
+            keyword: kw?.content,
+            matchMode: kw?.match_mode === 'equal' ? 'full' : kw?.match_mode === 'contain' ? 'partial' : kw?.match_mode,
+            replyListInfo: (k.reply_list_info ?? []).map((r: any) => ({
+              type: r.type,
+              content: r.news_info ? r.news_info.list?.[0]?.title ?? '' : r.content,
+            })),
+          };
+        }),
       } as any;
     } catch (error) {
       logger.error('Failed to get auto reply info:', (error as any)?.message ?? String(error));
@@ -1500,6 +1517,11 @@ export class WechatApiClient {
         filter: { is_to_all: data.filter.isToAll, tag_id: data.filter.tagId },
         ...this.buildMessagePayload(data),
       };
+      // 群发的图片字段是 images.media_ids；image.media_id 只用于预览
+      if (data.msgtype === 'image' && data.image) {
+        body.images = { media_ids: [data.image.mediaId] };
+        delete body.image;
+      }
       if (data.sendIgnoreReprint !== undefined) body.send_ignore_reprint = data.sendIgnoreReprint;
 
       const response = await this.httpClient.post('/cgi-bin/message/mass/sendall', body);
@@ -1539,6 +1561,11 @@ export class WechatApiClient {
         touser: data.touser,
         ...this.buildMessagePayload(data),
       };
+      // 群发的图片字段是 images.media_ids；image.media_id 只用于预览
+      if (data.msgtype === 'image' && data.image) {
+        body.images = { media_ids: [data.image.mediaId] };
+        delete body.image;
+      }
       if (data.sendIgnoreReprint !== undefined) body.send_ignore_reprint = data.sendIgnoreReprint;
 
       const response = await this.httpClient.post('/cgi-bin/message/mass/send', body);
@@ -1592,7 +1619,7 @@ export class WechatApiClient {
     image?: { mediaId: string };
     mpvideo?: { mediaId: string };
     wxcard?: { cardId: string };
-  }): Promise<{ errcode: number; errmsg: string; msgId: number }> {
+  }): Promise<{ errcode: number; errmsg: string }> {
     try {
       const body: Record<string, unknown> = {
         touser: data.touser,
@@ -1605,10 +1632,10 @@ export class WechatApiClient {
         throw new Error(`Preview mass message failed: ${response.data.errmsg} (${response.data.errcode})`);
       }
 
+      // 预览不返回 msg_id，只返回 errcode/errmsg
       return {
         errcode: response.data.errcode ?? 0,
         errmsg: response.data.errmsg ?? 'ok',
-        msgId: response.data.msg_id,
       };
     } catch (error) {
       logger.error('Failed to preview mass message:', (error as any)?.message ?? String(error));
@@ -1624,17 +1651,21 @@ export class WechatApiClient {
   async sendSubscribeMessage(data: {
     touser: string;
     templateId: string;
-    page?: string;
+    scene: string;
+    title: string;
+    content: { value: string; color?: string };
+    url?: string;
     miniprogram?: { appId: string; pagePath: string };
-    data: Record<string, { value: string }>;
-  }): Promise<{ errcode: number; errmsg: string; msgid: number }> {
+  }): Promise<{ errcode: number; errmsg: string }> {
     try {
       const body: Record<string, unknown> = {
         touser: data.touser,
         template_id: data.templateId,
-        data: data.data,
+        scene: data.scene,
+        title: data.title,
+        data: { content: data.content },
       };
-      if (data.page !== undefined) body.page = data.page;
+      if (data.url !== undefined) body.url = data.url;
       if (data.miniprogram) {
         body.miniprogram = {
           appid: data.miniprogram.appId,
@@ -1642,7 +1673,7 @@ export class WechatApiClient {
         };
       }
 
-      const response = await this.httpClient.post('/cgi-bin/message/subscribe/send', body);
+      const response = await this.httpClient.post('/cgi-bin/message/template/subscribe', body);
 
       if (response.data.errcode && response.data.errcode !== 0) {
         throw new Error(`Send subscribe message failed: ${response.data.errmsg} (${response.data.errcode})`);
@@ -1651,7 +1682,6 @@ export class WechatApiClient {
       return {
         errcode: response.data.errcode ?? 0,
         errmsg: response.data.errmsg ?? 'ok',
-        msgid: response.data.msgid,
       };
     } catch (error) {
       logger.error('Failed to send subscribe message:', (error as any)?.message ?? String(error));

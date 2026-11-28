@@ -10,8 +10,7 @@ export const templateMsgMcpTool: McpTool = {
   name: 'wechat_template_msg',
   description:
     '微信公众号模板消息 - 发送模板消息、管理模板、设置行业、获取行业信息。' +
-    '注意：仅认证号可用，且模板类目需与账号所属行业匹配；发送频次受限（高活跃用户每周≤5条，沉睡用户每月≤1条），' +
-    '营销词汇占比过高会被驳回。',
+    '注意：仅认证服务号可用，且模板类目需与账号所属行业匹配；营销词汇占比过高会被驳回。',
   inputSchema: {
     action: z.enum([
       'send',
@@ -26,6 +25,8 @@ export const templateMsgMcpTool: McpTool = {
     industryId1: z.string().min(1, '主行业ID不能为空').optional(),
     industryId2: z.string().min(1, '副行业ID不能为空').optional(),
     templateShortId: z.string().min(1, '模板库编号不能为空').optional(),
+    keywordNameList: z.array(z.string()).optional()
+      .describe('类目模板的关键词名称列表（选类目模板时微信要求必填）'),
     url: z.string().url('URL格式不正确').optional(),
     topColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/, '颜色格式不正确，应为#RRGGBB').optional(),
     data: z.record(z.object({
@@ -89,6 +90,9 @@ export const templateMsgMcpTool: McpTool = {
 
         const result = await apiClient.post('/cgi-bin/template/api_add_template', {
           template_id_short: validated.templateShortId,
+          ...(validated.keywordNameList?.length
+            ? { keyword_name_list: validated.keywordNameList }
+            : {}),
         }) as { template_id: string };
 
         return jsonResult({
@@ -165,6 +169,8 @@ function parseTemplateMsgParams(params: unknown) {
     industryId1: z.string().min(1, '主行业ID不能为空').optional(),
     industryId2: z.string().min(1, '副行业ID不能为空').optional(),
     templateShortId: z.string().min(1, '模板库编号不能为空').optional(),
+    keywordNameList: z.array(z.string()).optional()
+      .describe('类目模板的关键词名称列表（选类目模板时微信要求必填）'),
     url: z.string().url('URL格式不正确').optional(),
     topColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/, '颜色格式不正确，应为#RRGGBB').optional(),
     data: z.record(z.object({

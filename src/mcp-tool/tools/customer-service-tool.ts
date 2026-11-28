@@ -8,7 +8,10 @@ const mediaIdSchema = z.string().min(1, 'MediaID不能为空');
 
 export const customerServiceMcpTool: McpTool = {
   name: 'wechat_customer_service',
-  description: '微信公众号客服消息 - 发送客服消息（文本、图片、语音、视频等），获取聊天记录',
+  description:
+    '微信公众号客服消息 - 发送客服消息（文本、图片、语音、视频等），获取聊天记录。' +
+    '仅认证账号可用；用户发消息后 48 小时内最多发送 5 条（菜单点击/关注/扫码场景为 1 分钟内 3 条）。' +
+    'mpnews 类型已逐步停用，新账号请改用 mpnewsarticle + article_id。',
   inputSchema: {
     action: z.enum([
       'send_text',
@@ -144,6 +147,9 @@ export const customerServiceMcpTool: McpTool = {
           if (!validated.musicUrl) {
             throw new Error('send_music 操作需要 musicUrl 参数');
           }
+          if (!validated.thumbMediaId) {
+            throw new Error('send_music 操作需要 thumbMediaId 参数（音乐缩略图，微信要求必填）');
+          }
 
           await apiClient.sendCustomMessage({
             touser: validated.toUser,
@@ -210,7 +216,8 @@ export const customerServiceMcpTool: McpTool = {
             action: 'send_mpnews',
             toUser: validated.toUser,
             msgType: 'mpnews',
-            mediaId: validated.mediaId
+            mediaId: validated.mediaId,
+            note: 'mpnews 类型已逐步停用；新账号请改用 mpnewsarticle + article_id'
           });
         }
 
@@ -232,6 +239,7 @@ export const customerServiceMcpTool: McpTool = {
           return jsonResult({
             action: 'get_records',
             count: result.records.length,
+            nextMsgId: result.msgid ?? null,
             startTime: validated.startTime,
             endTime: validated.endTime,
             records: result.records.map((record) => ({

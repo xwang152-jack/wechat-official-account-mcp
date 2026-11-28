@@ -33,7 +33,7 @@ export const autoReplyMcpTool: McpTool = {
           },
           keywordReplies: (result.keywordAutoreplyInfoList ?? []).map(keywordReply => ({
             keyword: keywordReply.keyword,
-            matchMode: keywordReply.matchMode === 0 ? 'full' : 'partial',
+            matchMode: keywordReply.matchMode ?? null,
             replyCount: keywordReply.replyListInfo?.length ?? 0,
           })),
         });
