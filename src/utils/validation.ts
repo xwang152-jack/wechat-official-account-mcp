@@ -34,13 +34,13 @@ export const FILE_SIZE_LIMITS = {
 const URL_REGEX = /^https?:\/\/(www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_+.~#?&//=]*)$/;
 
 /**
- * 危险的 HTML 标签和属性列表
+ * 危险的 HTML 标签列表。
+ * 只按标签匹配：之前的 /javascript:/i 和 /on\w+\s*=/i 会误伤正文
+ * （如 "options=bar" 被改成 "optibar"），而微信编辑器本身会去除 JS。
  */
 const DANGEROUS_HTML_PATTERNS = [
   /<script[^>]*>.*?<\/script>/gis,
   /<iframe[^>]*>.*?<\/iframe>/gis,
-  /javascript:/gi,
-  /on\w+\s*=/gi, // 事件处理器如 onclick, onerror
   /<embed[^>]*>/gi,
   /<object[^>]*>.*?<\/object>/gis,
 ];
