@@ -18,7 +18,11 @@ export interface NewServerResult {
   authManager: AuthManager;
 }
 
-export type GetNewServerFunction = (options: McpServerOptions) => Promise<NewServerResult>;
+export type GetNewServerFunction = (
+  options: McpServerOptions,
+  /** 传入时复用（HTTP 传输共享一个凭据层，避免每请求重建 SQLite 与 token 锁） */
+  authManager?: AuthManager,
+) => Promise<NewServerResult>;
 
 export type InitTransportServerFunction = (
   getNewServer: GetNewServerFunction,

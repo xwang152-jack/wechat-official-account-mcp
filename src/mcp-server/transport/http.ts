@@ -2,7 +2,7 @@ import express from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { InitTransportServerFunction } from '../shared/index.js';
-import { AuthManager, createAuthManager } from '../../auth/auth-manager.js';
+import { createAuthManager } from '../../auth/auth-manager.js';
 import { WechatApiClient } from '../../wechat/api-client.js';
 import { logger } from '../../utils/logger.js';
 import { isValidMediaType, isValidFileSize, FILE_SIZE_LIMITS } from '../../utils/validation.js';
@@ -23,6 +23,10 @@ export const initHttpServer: InitTransportServerFunction = async (
 ) => {
   const { port = '3000', host = '0.0.0.0' } = options;
   const httpToken = process.env.MCP_HTTP_TOKEN;
+
+  // 凭据层全进程共享：SQLite 连接与 token 刷新锁只建一次，
+  // 否则并发请求各取一次 token 会互相失效（40001），中断时还会关掉别人在用的库。
+  const sharedAuthManager = await createAuthManager(options.appId, options.appSecret);
 
   const app = express();
   // 微信图文正文可能较大，放宽请求体上限
@@ -109,7 +113,6 @@ export const initHttpServer: InitTransportServerFunction = async (
 
   app.post('/upload', requireAuth, express.raw({ type: () => true, limit: '10mb' }), async (req, res) => {
     const buffer = req.body as Buffer;
-    let authManager: AuthManager | null = null;
     try {
       if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
         res.status(400).json({ error: 'Empty file body' });
@@ -148,9 +151,7 @@ export const initHttpServer: InitTransportServerFunction = async (
         return;
       }
 
-      // 创建独立的 AuthManager + ApiClient（与 MCP 端点相同的初始化方式）
-      authManager = await createAuthManager(options.appId, options.appSecret);
-      const apiClient = new WechatApiClient(authManager);
+      const apiClient = new WechatApiClient(sharedAuthManager);
 
       const result = await apiClient.addPermanentMaterial({
         type: mediaType,
@@ -181,22 +182,13 @@ export const initHttpServer: InitTransportServerFunction = async (
         buffer.fill(0); // 清零内存中的文件数据
       }
       req.body = null;
-      if (authManager) {
-        try {
-          await authManager.dispose();
-        } catch (disposeError) {
-          logger.error(`Failed to dispose AuthManager: ${(disposeError as Error)?.message ?? String(disposeError)}`);
-        }
-      }
     }
   });
 
   // ---- MCP 端点 ----
   app.post('/mcp', requireAuth, async (req, res) => {
-    let authManager: AuthManager | null = null;
     try {
-      const { mcpServer, authManager: am } = await getNewServer(options);
-      authManager = am;
+      const { mcpServer } = await getNewServer(options, sharedAuthManager);
 
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined, // 无状态
@@ -204,8 +196,6 @@ export const initHttpServer: InitTransportServerFunction = async (
 
       res.on('close', () => {
         transport.close().catch((e) => logger.error('Failed to close transport:', e));
-        const am = authManager;
-        if (am) am.dispose().catch((e) => logger.error('Failed to dispose AuthManager:', e));
       });
 
       await mcpServer.connect(transport);
@@ -248,7 +238,12 @@ export const initHttpServer: InitTransportServerFunction = async (
   // ---- 优雅关闭 ----
   const shutdown = (signal: string) => {
     logger.info(`Received ${signal}, shutting down gracefully...`);
-    server.close(() => {
+    server.close(async () => {
+      try {
+        await sharedAuthManager.dispose();
+      } catch (error) {
+        logger.error('Failed to dispose AuthManager:', error);
+      }
       logger.info('HTTP server closed');
       process.exit(0);
     });

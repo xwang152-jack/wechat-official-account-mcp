@@ -1,13 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WechatMcpTool } from '../../mcp-tool/index.js';
 import { SERVER_INSTRUCTIONS } from '../../mcp-tool/public-tools.js';
-import { createAuthManager } from '../../auth/auth-manager.js';
+import { AuthManager, createAuthManager } from '../../auth/auth-manager.js';
 import { initStdioServer, initSSEServer, initHttpServer } from '../transport/index.js';
 import { McpServerOptions } from './types';
 import { logger } from '../../utils/logger.js';
 import { getVersion } from '../../utils/version.js';
 
-export async function initWechatMcpServer(options: McpServerOptions) {
+export async function initWechatMcpServer(options: McpServerOptions, existingAuthManager?: AuthManager) {
   const { appId, appSecret, tools } = options;
 
   if (!appId || !appSecret) {
@@ -27,8 +27,8 @@ export async function initWechatMcpServer(options: McpServerOptions) {
     }
   );
 
-  // 创建认证管理器
-  const authManager = await createAuthManager(appId, appSecret);
+  // 认证管理器：传输层可传入共享实例；不传入时自行创建（stdio / SSE）
+  const authManager = existingAuthManager ?? await createAuthManager(appId, appSecret);
 
   // 创建微信MCP工具
   const wechatTool = new WechatMcpTool(authManager);
@@ -45,9 +45,9 @@ export async function initWechatMcpServer(options: McpServerOptions) {
 export async function initMcpServerWithTransport(options: McpServerOptions) {
   const { mode = 'stdio' } = options;
 
-  const getNewServer = async (commonOptions: McpServerOptions) => {
-    const { mcpServer, authManager } = await initWechatMcpServer({ ...options, ...commonOptions });
-    return { mcpServer, authManager };
+  const getNewServer = async (commonOptions: McpServerOptions, authManager?: AuthManager) => {
+    const created = await initWechatMcpServer({ ...options, ...commonOptions }, authManager);
+    return { mcpServer: created.mcpServer, authManager: created.authManager };
   };
 
   switch (mode) {
@@ -59,8 +59,8 @@ export async function initMcpServerWithTransport(options: McpServerOptions) {
       break;
     case 'sse':
       logger.warn(
-        'SSE transport is deprecated by the MCP spec and has no authentication. ' +
-        'Use --mode http instead.',
+        'SSE transport is deprecated by the MCP spec; it is bearer-protected only when ' +
+        'MCP_HTTP_TOKEN is set. Use --mode http instead.',
       );
       await initSSEServer(getNewServer, options);
       break;

@@ -89,6 +89,11 @@ try {
   assert.equal(getResp.status, 405, '无状态模式下 GET /mcp 应为 405');
   console.log('✓ GET /mcp → 405（无状态模式）');
 
+  // 凭据层必须全进程共享：每请求新建会让并发 token 刷新互相失效
+  const authInitCount = (serverLog.match(/AuthManager initialized/g) || []).length;
+  assert.equal(authInitCount, 1, `AuthManager 应只初始化一次（实际 ${authInitCount} 次）`);
+  console.log('✓ AuthManager 全进程只初始化一次');
+
   console.log('\nHTTP 传输检查全部通过。');
 } catch (err) {
   console.error('\n服务端日志：\n' + serverLog.slice(-800));
