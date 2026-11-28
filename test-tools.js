@@ -2,7 +2,7 @@
 import { mcpTools } from './dist/src/mcp-tool/tools/index.js';
 import { PUBLIC_TOOLS, PUBLIC_ANNOTATIONS } from './dist/src/mcp-tool/public-tools.js';
 import { ACTION_CATALOG } from './dist/src/mcp-tool/registry.js';
-import { logger } from './dist/src/utils/logger.js';
+import { logger, LogLevel } from './dist/src/utils/logger.js';
 
 function assert(condition, message) {
   if (!condition) {
@@ -99,6 +99,7 @@ try {
     stderrLogs.push(args);
   };
 
+  logger.setLevel(LogLevel.INFO); // 与开发者环境变量 LOG_LEVEL 无关，这里只验证通道
   logger.info('stdio transport log channel smoke test');
 } finally {
   console.log = originalLog;

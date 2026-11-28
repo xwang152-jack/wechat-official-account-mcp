@@ -12,16 +12,24 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'dist/src/cli.js');
 
+// 用临时库跑：真实凭据存在 cwd/data/wechat-mcp.db，假 appId 会把它们覆盖掉
+const dbPath = path.join(os.tmpdir(), `wechat-mcp-verify-${process.pid}.db`);
+
 const proc = spawn('node', [cli, 'mcp',
   '-a', 'wx1234567890abcdef',
   '-s', '0123456789abcdef0123456789abcdef',
-], { stdio: ['pipe', 'pipe', 'pipe'] });
+], {
+  stdio: ['pipe', 'pipe', 'pipe'],
+  env: { ...process.env, DB_PATH: dbPath, WECHAT_MCP_SECRET_KEY: 'verify-only-key' },
+});
 
 let buffer = '';
 proc.stdout.on('data', (d) => { buffer += d; });
@@ -108,4 +116,5 @@ try {
   console.log('\nMCP 协议层检查全部通过。');
 } finally {
   proc.kill();
+  fs.rmSync(dbPath, { force: true });
 }

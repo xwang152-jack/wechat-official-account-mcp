@@ -9,6 +9,10 @@
  *  3. news 缺封面 / newspic 缺图片的跨字段校验
  *  4. 发表内容统计接口的「日期跨度仅 1 天」守卫
  *  5. 发布状态码映射
+ *  6. 草稿 get → update 往返不丢字段
+ *  7. 上游失败（WAF / 5xx / 超时 / 非 JSON）的错误文案
+ *  8. datacube 接口走 POST /datacube/<name>，日期在 JSON body
+ *  9. 发布删除使用 article_id + index，publish_id 数字可 round-trip
  */
 import assert from 'node:assert/strict';
 
@@ -146,6 +150,138 @@ function fakeClient(response = {}) {
   assert.match(okResult.content[0].text, /成功/);
   assert.match(okResult.content[0].text, /https:\/\/example\.com\/a/);
   console.log('✓ 5. 发布状态码映射');
+}
+
+// ---------- 6. 草稿 get → update 往返 ----------
+{
+  const stored = {
+    news_item: [{
+      title: '标题',
+      author: '作者',
+      digest: '摘要',
+      content: '<p>正文</p>',
+      content_source_url: 'https://example.com',
+      thumb_media_id: 'THUMB',
+      show_cover_pic: 1,
+      need_open_comment: 1,
+      only_fans_can_comment: 1,
+      article_type: 'news',
+      cover_info: { crop_percent_list: [{ ratio: '1_1', x1: '0', y1: '0', x2: '1', y2: '1' }] },
+      product_info: { footer_product_info: { product_key: 'PRODUCT_KEY' } },
+    }],
+    create_time: 1,
+    update_time: 2,
+  };
+
+  const calls = [];
+  const client = {
+    post: async (path, data) => {
+      calls.push({ path, data });
+      return path === '/cgi-bin/draft/get' ? stored : {};
+    },
+  };
+
+  const got = await draftMcpTool.handler({ action: 'get', mediaId: 'M' }, client);
+  const article = JSON.parse(got.content[0].text).articles[0];
+  await draftMcpTool.handler({ action: 'update', mediaId: 'M', index: 0, articles: [article] }, client);
+
+  const sent = calls[1].data.articles;
+  assert.equal(calls[1].path, '/cgi-bin/draft/update');
+  assert.equal(sent.need_open_comment, 1, 'get 输出的评论开关应能回填 update');
+  assert.equal(sent.only_fans_can_comment, 1);
+  assert.deepEqual(sent.cover_info.crop_percent_list[0], { ratio: '1_1', x1: '0', y1: '0', x2: '1', y2: '1' });
+  assert.deepEqual(sent.product_info, { footer_product_info: { product_key: 'PRODUCT_KEY' } });
+  console.log('✓ 6. 草稿 get → update 往返保留字段');
+}
+
+// ---------- 7. 上游失败的错误文案 ----------
+{
+  const { WechatApiClient } = await import('../dist/src/wechat/api-client.js');
+  const client = new WechatApiClient({
+    getAccessToken: async () => ({ accessToken: 'T' }),
+    getAppId: () => 'wx',
+  });
+  const handlers = client.httpClient.interceptors.response.handlers[0];
+
+  const captured = (fn) => {
+    try {
+      fn();
+    } catch (error) {
+      return error;
+    }
+    assert.fail('应当抛出错误');
+  };
+
+  const makeErr = (status, data) => ({
+    message: `Request failed with status code ${status}`,
+    response: { status, data },
+    config: { method: 'post', url: '/cgi-bin/draft/update?access_token=SECRET' },
+  });
+
+  const waf = captured(() => handlers.rejected(makeErr(501, '<html>waf.tencent.com</html>')));
+  assert.match(waf.message, /WAF/);
+  assert.match(waf.message, /未产生修改/);
+  assert.doesNotMatch(waf.message, /SECRET/, '错误文案不能带 access_token');
+
+  const gateway = captured(() => handlers.rejected(makeErr(504, '<html>gateway</html>')));
+  assert.match(gateway.message, /可能已执行/);
+
+  const noResponse = captured(() => handlers.rejected({
+    message: 'timeout of 30000ms exceeded',
+    config: { method: 'post', url: '/cgi-bin/draft/add?access_token=SECRET' },
+  }));
+  assert.match(noResponse.message, /没有收到完整响应/);
+
+  const nonJson = captured(() => handlers.fulfilled({
+    status: 200, data: '<html>ok</html>', config: { method: 'post', url: '/cgi-bin/draft/add' },
+  }));
+  assert.match(nonJson.message, /不是 JSON/);
+
+  console.log('✓ 7. 上游失败文案');
+}
+
+// ---------- 8. datacube 请求形态 ----------
+{
+  const { WechatApiClient } = await import('../dist/src/wechat/api-client.js');
+  const seen = [];
+  const client = new WechatApiClient({
+    getAccessToken: async () => ({ accessToken: 'T' }),
+    getAppId: () => 'wx',
+  });
+  client.httpClient.defaults.adapter = async (config) => {
+    seen.push({ method: config.method, url: config.url, data: config.data });
+    return { data: { list: [] }, status: 200, statusText: 'OK', headers: {}, config };
+  };
+
+  await client.getBizSummary('2026-01-01', '2026-01-02');
+  assert.equal(seen[0].method, 'post', 'datacube 必须用 POST');
+  assert.ok(seen[0].url.startsWith('/datacube/getbizsummary'), `路径应为 /datacube/...，实际 ${seen[0].url}`);
+  assert.deepEqual(JSON.parse(seen[0].data), {
+    begin_date: '2026-01-01', end_date: '2026-01-02',
+  });
+  console.log('✓ 8. datacube 请求形态');
+}
+
+// ---------- 9. 发布删除与 publish_id 类型 ----------
+{
+  const calls = [];
+  const client = {
+    post: async (path, data) => { calls.push({ path, data }); return { publish_status: 0 }; },
+  };
+
+  await publishMcpTool.handler({ action: 'delete', articleId: 'ART', index: 2 }, client);
+  assert.equal(calls[0].path, '/cgi-bin/freepublish/delete');
+  assert.deepEqual(calls[0].data, { article_id: 'ART', index: 2 });
+
+  await assert.rejects(
+    () => publishMcpTool.handler({ action: 'delete', articleId: 'ART' }, client),
+    /index/,
+    '删除必须显式提供 index，避免误删全部文章'
+  );
+
+  await publishMcpTool.handler({ action: 'get', publishId: 42 }, client);
+  assert.deepEqual(calls[1].data, { publish_id: '42' }, 'submit 返回的数字 publish_id 应可回传 get');
+  console.log('✓ 9. 发布删除 article_id + index / publish_id round-trip');
 }
 
 console.log('\n全部检查通过。');

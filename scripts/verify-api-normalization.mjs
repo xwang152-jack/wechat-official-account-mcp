@@ -64,19 +64,27 @@ function clientReturning(payload) {
   console.log('✓ getCommentList  user_comment_id/create_time/comment_type');
 }
 
-// 4. 自动回复：字段名与微信完全不同，曾导致整个工具返回全空
+// 4. 自动回复：文档字段是 *_open / 单个默认回复对象 / keyword_list_info
 {
   const r = await clientReturning({
-    is_add_friend_reply: true,
-    is_autoreply: true,
+    is_add_friend_reply_open: 1,
+    is_autoreply_open: 1,
     add_friend_autoreply_info: { type: 'text', content: 'welcome' },
-    keyword_autoreply_info: { list: [{ keyword: 'k', match_mode: 1, reply_list_info: [{ type: 'text', content: 'r' }] }] },
+    message_default_autoreply_info: { type: 'text', content: 'default' },
+    keyword_autoreply_info: {
+      list: [{
+        keyword_list_info: [{ type: 'text', match_mode: 'equal', content: 'k' }],
+        reply_list_info: [{ type: 'text', content: 'r' }],
+      }],
+    },
   }).getCurrentAutoReplyInfo();
-  assert.equal(r.isAddFriendReply, true, 'is_add_friend_reply 未映射');
-  assert.equal(r.isAutoReply, true, 'is_autoreply 未映射');
+  assert.equal(r.isAddFriendReply, true, 'is_add_friend_reply_open 未映射');
+  assert.equal(r.isAutoReply, true, 'is_autoreply_open 未映射');
   assert.equal(r.addFriendReplyInfo.content, 'welcome', 'add_friend_autoreply_info 未映射');
-  assert.equal(r.keywordAutoreplyInfoList[0].keyword, 'k', 'keyword_autoreply_info 未映射');
-  console.log('✓ getCurrentAutoReplyInfo  is_add_friend_reply/is_autoreply/keyword_autoreply_info');
+  assert.equal(r.defaultMessageReplyInfoList[0].content, 'default', 'message_default_autoreply_info 未映射');
+  assert.equal(r.keywordAutoreplyInfoList[0].keyword, 'k', 'keyword_list_info 未映射');
+  assert.equal(r.keywordAutoreplyInfoList[0].matchMode, 'full', 'match_mode=equal 应映射为 full');
+  console.log('✓ getCurrentAutoReplyInfo  *_open / 默认回复对象 / keyword_list_info');
 }
 
 // 5. 模板列表与行业
@@ -109,10 +117,61 @@ function clientReturning(payload) {
   });
   assert.equal(sentBody.filter.is_to_all, false, 'filter.is_to_all 未转换');
   assert.equal(sentBody.filter.tag_id, 2, 'filter.tag_id 未转换');
-  assert.equal(sentBody.image.media_id, 'MID', 'image.media_id 未转换');
+  assert.deepEqual(sentBody.images, { media_ids: ['MID'] }, '群发图片应为 images.media_ids');
+  assert.equal(sentBody.image, undefined, '群发不应再带 image.media_id');
   assert.equal(r.msgId, 42, 'msg_id 未映射为 msgId');
   assert.equal(r.msgDataId, 7, 'msg_data_id 未映射为 msgDataId');
-  console.log('✓ sendMassMessageByTag  请求体 snake_case + 响应 msg_id 映射');
+  console.log('✓ sendMassMessageByTag  请求体 snake_case + images.media_ids + 响应 msg_id 映射');
+}
+
+// 7. 本轮修复的回归：菜单字段透传 / changeopenid err_msg / shorten 过期字段 / 清洗器
+{
+  let menuBody = null;
+  const menuClient = new WechatApiClient({
+    getAccessToken: async () => ({ accessToken: 't' }), getAppId: () => 'wx',
+  });
+  menuClient.httpClient = { post: async (_u, body) => { menuBody = body; return { data: { errcode: 0 } }; } };
+  await menuClient.createMenu({
+    button: [{ type: 'miniprogram', name: 'm', url: 'https://x', appid: 'wxapp', pagepath: 'p', sub_button: [] }],
+  });
+  assert.equal(menuBody.button[0].appid, 'wxapp', '菜单 appid 被丢弃');
+  assert.equal(menuBody.button[0].pagepath, 'p', '菜单 pagepath 被丢弃');
+
+  const ch = await clientReturning({
+    result_list: [{ ori_openid: 'o1', new_openid: 'o2', err_msg: 'ok' }],
+  }).changeOpenId('gh_x', ['o1']);
+  assert.equal(ch.result_list[0].err_msg, 'ok', 'changeopenid 逐条错误字段应为 err_msg');
+
+  const sh = await clientReturning({ long_data: 'L', create_time: 1, expire_seconds: 99 }).fetchShorten('k');
+  assert.equal(sh.expire_seconds, 99, 'shorten/fetch 应返回剩余过期秒数');
+
+  const { sanitizeHtmlContent } = await import(path.join(root, 'dist/src/utils/validation.js'));
+  assert.equal(sanitizeHtmlContent('options=bar'), 'options=bar', '清洗器不应改写普通文本');
+  assert.doesNotMatch(sanitizeHtmlContent('<script>x</script>'), /script/, 'script 标签仍应移除');
+
+  const { mediaUploadTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/media-upload-tool.js'));
+  const got = await mediaUploadTool.handler({ action: 'get', mediaId: 'M' }, {});
+  assert.equal(JSON.parse(got.content[0].text).supported, false, '临时素材下载应如实返回 supported:false');
+
+  // 永久素材：JSON 类型正常解析，图片/语音等二进制返回 binary 标记
+  const c = new WechatApiClient({ getAccessToken: async () => ({ accessToken: 't' }) });
+  c.httpClient = {
+    post: async () => ({
+      data: Buffer.from('{"news_item":[]}'),
+      headers: { 'content-type': 'application/json' },
+    }),
+  };
+  assert.deepEqual(await c.getPermanentMaterial('M'), { news_item: [] }, 'JSON 素材应正常解析');
+
+  c.httpClient = {
+    post: async () => ({
+      data: Buffer.from([0xff, 0xd8, 0xff]),
+      headers: { 'content-type': 'image/jpeg' },
+    }),
+  };
+  assert.equal((await c.getPermanentMaterial('M')).binary, true, '二进制素材应返回 binary 标记');
+
+  console.log('✓ 菜单字段透传 / changeopenid err_msg / shorten 过期字段 / 清洗器 / 素材下载');
 }
 
 console.log('\nAPI 字段归一化检查全部通过。');

@@ -11,6 +11,8 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,12 +21,21 @@ const PORT = 3998;
 const TOKEN = 'verify-token-0123456789abcdef';
 const BASE = `http://127.0.0.1:${PORT}`;
 
+// 用临时库跑：真实凭据存在 cwd/data/wechat-mcp.db，假 appId 会把它们覆盖掉
+const dbPath = path.join(os.tmpdir(), `wechat-mcp-verify-${process.pid}.db`);
+
 const proc = spawn('node', [path.join(root, 'dist/src/cli.js'), 'mcp',
   '-a', 'wx1234567890abcdef',
   '-s', '0123456789abcdef0123456789abcdef',
   '-m', 'http', '-p', String(PORT), '--host', '127.0.0.1',
 ], {
-  env: { ...process.env, MCP_HTTP_TOKEN: TOKEN, CORS_ORIGIN: 'https://claude.ai' },
+  env: {
+    ...process.env,
+    MCP_HTTP_TOKEN: TOKEN,
+    CORS_ORIGIN: 'https://claude.ai',
+    DB_PATH: dbPath,
+    WECHAT_MCP_SECRET_KEY: 'verify-only-key',
+  },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';
@@ -84,4 +95,5 @@ try {
   throw err;
 } finally {
   proc.kill();
+  fs.rmSync(dbPath, { force: true });
 }
