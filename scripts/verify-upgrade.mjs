@@ -13,6 +13,7 @@
  *  7. 上游失败（WAF / 5xx / 超时 / 非 JSON）的错误文案
  *  8. datacube 接口走 POST /datacube/<name>，日期在 JSON body
  *  9. 发布删除使用 article_id + index，publish_id 数字可 round-trip
+ * 10. 域工具重名动作按限定名分发
  */
 import assert from 'node:assert/strict';
 
@@ -282,6 +283,35 @@ function fakeClient(response = {}) {
   await publishMcpTool.handler({ action: 'get', publishId: 42 }, client);
   assert.deepEqual(calls[1].data, { publish_id: '42' }, 'submit 返回的数字 publish_id 应可回传 get');
   console.log('✓ 9. 发布删除 article_id + index / publish_id round-trip');
+}
+
+// ---------- 10. 域工具重名动作 ----------
+{
+  const { domainTools } = await import('../dist/src/mcp-tool/domains.js');
+  const contentWrite = domainTools.find((t) => t.name === 'wechat_content_write');
+
+  const ops = contentWrite.inputSchema.action.options;
+  assert.equal(new Set(ops).size, ops.length, '域工具 action 不应重名');
+  assert.ok(ops.includes('draft_delete') && ops.includes('publish_delete'), '重名动作应带限定前缀');
+
+  const calls = [];
+  const client = {
+    post: async (path, data) => { calls.push({ path, data }); return {}; },
+    get: async (path) => { calls.push({ path }); return {}; },
+  };
+
+  await contentWrite.handler({ action: 'publish_delete', articleId: 'A', index: 1 }, client);
+  assert.equal(calls[0].path, '/cgi-bin/freepublish/delete');
+
+  await contentWrite.handler({ action: 'draft_delete', mediaId: 'M' }, client);
+  assert.equal(calls[1].path, '/cgi-bin/draft/delete');
+
+  await assert.rejects(
+    () => contentWrite.handler({ action: 'delete', mediaId: 'M' }, client),
+    /限定名/,
+    '裸重名动作应提示限定名'
+  );
+  console.log('✓ 10. 域工具重名动作按限定名分发');
 }
 
 console.log('\n全部检查通过。');

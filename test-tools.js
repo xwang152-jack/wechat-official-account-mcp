@@ -2,6 +2,7 @@
 import { mcpTools } from './dist/src/mcp-tool/tools/index.js';
 import { PUBLIC_TOOLS, PUBLIC_ANNOTATIONS } from './dist/src/mcp-tool/public-tools.js';
 import { ACTION_CATALOG } from './dist/src/mcp-tool/registry.js';
+import { domainTools } from './dist/src/mcp-tool/domains.js';
 import { logger, LogLevel } from './dist/src/utils/logger.js';
 
 function assert(condition, message) {
@@ -109,3 +110,13 @@ try {
 assert(stdoutLogs.length === 0, 'logger 不应向 stdout 写日志，避免污染 MCP stdio 协议流');
 assert(stderrLogs.length === 1, 'logger 应该向 stderr 写出一条日志');
 console.log('✅ 成功！logger 日志只写入 stderr，不污染 stdout');
+
+// 域工具的 action 不能重名：重名会让解析按目录顺序落到第一个，另一个动作不可达
+domainTools.forEach((tool) => {
+  const options = tool.inputSchema.action.options;
+  assert(
+    new Set(options).size === options.length,
+    `域工具 ${tool.name} 的 action 存在重名: ${options.join(', ')}`
+  );
+});
+console.log(`✅ 成功！${domainTools.length} 个域工具的 action 名称唯一`);

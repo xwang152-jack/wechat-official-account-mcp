@@ -50,6 +50,27 @@ export const DOMAINS: Domain[] = [
 
 const BASE_TOOL = new Map<string, McpTool>(mcpTools.map((t) => [t.name, t]));
 
+/**
+ * 动作重名时的限定前缀。域内多个原始工具都叫 get/list/delete 时，
+ * 裸名会按目录顺序解析到第一个，导致另一个动作不可达（甚至删错对象）。
+ * 重名动作一律用「前缀_动作」暴露，例如 draft_delete / publish_delete。
+ */
+const TOOL_ALIAS: Record<string, string> = {
+  wechat_draft: 'draft',
+  wechat_publish: 'publish',
+  wechat_permanent_media: 'permanent',
+  wechat_media_upload: 'temp',
+  wechat_user: 'user',
+  wechat_tag: 'tag',
+  wechat_blacklist: 'blacklist',
+  wechat_template_msg: 'template',
+  wechat_customer_service: 'cs',
+  wechat_subscribe_msg: 'subscribe',
+  wechat_mass_send: 'mass',
+};
+
+const shortTool = (tool: string) => TOOL_ALIAS[tool] ?? tool.replace(/^wechat_/, '');
+
 function specsFor(domain: Domain, kind: 'read' | 'write'): ActionSpec[] {
   return ACTION_CATALOG.filter(
     (s) => domain.bases.includes(s.tool) && (kind === 'read' ? s.mode === 'r' : s.mode !== 'r')
@@ -70,7 +91,21 @@ function makeDomainTool(domain: Domain, kind: 'read' | 'write'): McpTool | null 
   const specs = specsFor(domain, kind);
   if (specs.length === 0) return null;
 
-  const actions = specs.map((s) => s.action).filter((a): a is string => a !== null);
+  // 重名动作加前缀；非重名保持裸名，避免无谓改动公共接口
+  const counts = new Map<string, number>();
+  for (const s of specs) {
+    if (s.action !== null) counts.set(s.action, (counts.get(s.action) ?? 0) + 1);
+  }
+  const exposedName = (s: ActionSpec): string | null => {
+    if (s.action === null) return null;
+    return (counts.get(s.action) ?? 0) > 1 ? `${shortTool(s.tool)}_${s.action}` : s.action;
+  };
+  const nameToSpec = new Map<string, ActionSpec>();
+  for (const s of specs) {
+    const name = exposedName(s);
+    if (name) nameToSpec.set(name, s);
+  }
+  const actions = [...nameToSpec.keys()];
   const destructive = specs.some((s) => s.mode === 'd');
 
   // 合并本域各原始工具的参数定义（排除 action，由本工具收窄提供）
@@ -84,7 +119,13 @@ function makeDomainTool(domain: Domain, kind: 'read' | 'write'): McpTool | null 
     }
   }
 
-  const actionHint = specs.map((s) => `${s.action}(${s.summary})`).join('；');
+  const actionHint = specs
+    .map((s) => {
+      const name = exposedName(s);
+      return name ? `${name}(${s.summary})` : null;
+    })
+    .filter(Boolean)
+    .join('；');
 
   // 描述只陈述本工具实际能做的事，并显式指向配对工具，避免 Claude 用只读工具期待写结果
   const scopeNote = kind === 'read'
@@ -106,7 +147,17 @@ function makeDomainTool(domain: Domain, kind: 'read' | 'write'): McpTool | null 
       if (typeof action !== 'string') {
         throw new Error(`${domain.key}_${kind} 需要 action 参数，可选：${actions.join(', ')}`);
       }
-      const spec = ACTION_CATALOG.find((s) => s.action === action && domain.bases.includes(s.tool));
+      let spec = nameToSpec.get(action);
+      if (!spec) {
+        const matches = specs.filter((s) => s.action === action);
+        if (matches.length > 1) {
+          throw new Error(
+            `action '${action}' 有多个来源（${matches.map((s) => s.tool).join('、')}），` +
+            `请改用限定名：${matches.map((s) => exposedName(s)).join('、')}`
+          );
+        }
+        spec = matches[0];
+      }
       if (!spec) {
         throw new Error(`action '${action}' 不属于 ${domain.key}，可选：${actions.join(', ')}`);
       }
