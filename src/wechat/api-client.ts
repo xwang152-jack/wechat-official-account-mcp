@@ -2001,13 +2001,12 @@ export class WechatApiClient {
   /**
    * 删除评论回复
    */
-  async deleteCommentReply(msgDataId: number, index: number, userCommentId: number, replyId: number): Promise<{ errcode: number; errmsg: string }> {
+  async deleteCommentReply(msgDataId: number, index: number, userCommentId: number): Promise<{ errcode: number; errmsg: string }> {
     try {
       const response = await this.httpClient.post('/cgi-bin/comment/reply/delete', {
         msg_data_id: msgDataId,
         index,
         user_comment_id: userCommentId,
-        reply_id: replyId,
       });
 
       if (response.data.errcode && response.data.errcode !== 0) {

@@ -9,10 +9,10 @@ const commentToolSchema = z.object({
   index: z.number().default(0).describe('多图文中的文章索引（从0开始）'),
   userCommentId: z.number().optional().describe('评论ID'),
   begin: z.number().optional().describe('评论列表起始位置'),
-  count: z.number().optional().describe('评论列表获取数量（最大50）'),
+  count: z.number().max(49, 'count ≥ 50 会被微信拒绝').optional()
+    .describe('评论列表获取数量（最大 49，默认 20；count ≥ 50 会被微信拒绝）'),
   type: z.number().optional().describe('评论类型：0-全部, 1-普通评论, 2-精选评论'),
   content: z.string().optional().describe('回复内容'),
-  replyId: z.number().optional().describe('回复ID'),
 });
 
 export const commentMcpTool: McpTool = {
@@ -24,10 +24,9 @@ export const commentMcpTool: McpTool = {
     index: z.number().default(0).describe('多图文中的文章索引'),
     userCommentId: z.number().optional().describe('评论ID'),
     begin: z.number().optional().describe('评论列表起始位置'),
-    count: z.number().optional().describe('获取数量（最大50）'),
+    count: z.number().max(49).optional().describe('获取数量（最大 49，默认 20；count ≥ 50 会被微信拒绝）'),
     type: z.number().optional().describe('评论类型：0-全部, 1-普通, 2-精选'),
     content: z.string().optional().describe('回复内容'),
-    replyId: z.number().optional().describe('回复ID'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient) => {
     const args = commentToolSchema.parse(params);
@@ -46,7 +45,7 @@ export const commentMcpTool: McpTool = {
         const result = await apiClient.getCommentList(
           args.msgDataId, idx,
           args.begin ?? 0,
-          args.count ?? 50,
+          args.count ?? 20,
           args.type ?? 0,
         );
         const comments = result.comment.map(c => ({
@@ -90,9 +89,8 @@ export const commentMcpTool: McpTool = {
       }
       case 'delete_reply': {
         if (!args.userCommentId) throw new Error('删除回复需要提供 userCommentId');
-        if (!args.replyId) throw new Error('删除回复需要提供 replyId');
-        await apiClient.deleteCommentReply(args.msgDataId, idx, args.userCommentId, args.replyId);
-        return jsonResult({ action: 'delete_reply', msgDataId: args.msgDataId, index: idx, userCommentId: args.userCommentId, replyId: args.replyId });
+        await apiClient.deleteCommentReply(args.msgDataId, idx, args.userCommentId);
+        return jsonResult({ action: 'delete_reply', msgDataId: args.msgDataId, index: idx, userCommentId: args.userCommentId });
       }
       default:
         throw new Error(`不支持的操作: ${args.action}`);
