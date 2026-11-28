@@ -1,5 +1,50 @@
 # Changelog
 
+## v2.3.0 (2026-11-28)
+
+### 接口契约全面对齐微信官方文档
+
+基于 9 组并行审查，修复多处「路径/字段错误导致功能从未可用」的缺陷，并补齐错误分类与传输层安全。
+
+#### 修复：从未可用的接口
+- 数据统计：13 个 datacube 接口统一改为 `POST /datacube/<name>`（原 `GET /cgi-bin/datacube/...` 实测 404）
+- 发布删除：改用 `article_id` + 必填 `index`（原发 `publish_id`，文档不接受）
+- 永久素材获取：图片/语音/缩略图如实返回「二进制流不支持」；视频返回 `title`/`description`/`downUrl`
+- 订阅通知：改用公众号接口 `/cgi-bin/message/template/subscribe`，要求 `scene` + `title` + `content`
+- 客服聊天记录：改走 `/customservice/msgrecord/getmsglist`，读取 `recordlist`，限制单次 24 小时
+- 自动回复：按文档字段（`*_open`、默认回复对象、`keyword_list_info`）重新映射
+
+#### 修复：静默错误数据
+- 草稿 `get` → `update` 往返不再清空评论开关、封面裁剪与商品卡；`get` 输出可直接回填
+- `draft/list` 的 `updateTime` 读取正确层级；`draft/count` 改用 GET
+- 用户资料补齐 `subscribeScene`/`qrScene`/`tagidList`/`groupId`；分页游标统一为 `nextOpenId`
+- 群发图片改为 `images.media_ids`；`share_scene`、`total_time_cost`、`read_jump_position` 映射修正
+- 菜单按钮字段（`appid`/`pagepath`/`article_id`/`media_id`）原样透传；`menu/get` 返回 `conditionalMenus`
+- 上传限制：图片上限 10MB，语音白名单补 `wav`/`wma`
+
+#### 修复：错误分类与提示
+- 上游错误区分 WAF 拦截 / 5xx / 超时或响应截断 / POST 非 JSON，避免误导重试
+- `comment/list` 默认 20、上限 49（`count ≥ 50` 会被微信拒绝）
+- `sanitizeHtmlContent` 不再改写正文中的 `javascript:` / `on*=` 普通文本
+
+#### 安全与稳定性
+- HTTP 传输共享一个 AuthManager/SQLite，消除并发 token 竞态与中断关库
+- SSE 模式补 Bearer 鉴权与缺失的 `/messages` 路由
+- Bearer 比较改为常量时间；body-parser 错误返回 JSON-RPC 而非 HTML 堆栈
+- verify 脚本使用临时数据库，不再覆盖本地真实凭据
+
+#### 不兼容变更
+- 域工具重名动作加限定前缀：`draft_*` / `publish_*`、`permanent_*` / `temp_*`、`tag_get_list` / `blacklist_get_list`、`template_send` / `subscribe_send`、`template_delete` / `mass_delete`；裸重名动作会报错并提示
+- `wechat_publish.delete` 参数改为 `articleId` + `index`
+- `wechat_subscribe_msg.send` 参数改为 `scene`/`title`/`content`（移除 `page`/`data`）
+- `wechat_media_upload.list`、`wechat_permanent_media.get` 对不支持的场景返回 `supported:false`
+- `wechat_account.change_openid` 由 `d` 改为 `r`
+
+#### 测试
+- `verify-upgrade` 扩至 10 节、`verify-api-normalization` 扩至 8 节，新增 `verify-sse-transport`
+- `npm test` 纳入两个进程内检查脚本
+
+
 ## v2.2.1 (2026-10-11)
 
 ### 对齐微信官方接口最新变化
