@@ -28,12 +28,57 @@ export class WechatApiClient {
       return config;
     });
 
-    // 响应拦截器：处理错误
+    // 响应拦截器：微信的业务错误是 HTTP 200 + errcode，由各方法自行抛出。
+    // 非 2xx / 无响应说明请求没走完，改写 message 讲清结果，避免 axios 的
+    // "Request failed with status code 501" 被误读成本服务没有实现该动作。
     this.httpClient.interceptors.response.use(
-      (response) => response,
+      (response) => {
+        // POST 的正常响应都是 JSON 对象；非 JSON（如网关拦截页）说明结果不可信
+        if (response.config?.method?.toLowerCase() === 'post' && typeof response.data === 'string') {
+          const endpoint = `${response.config.method.toUpperCase()} ${(response.config.url ?? '').split('?')[0]}`;
+          logger.error(`Wechat API returned non-JSON body: HTTP ${response.status} ${endpoint}`);
+          throw new Error(
+            `微信接口 ${endpoint} 返回 HTTP ${response.status} 但响应体不是 JSON，无法确认调用结果；` +
+            '请先用读取接口核对是否已生效，不要直接重试。'
+          );
+        }
+        return response;
+      },
       (error) => {
-        const status = error?.response?.status;
-        logger.error('Wechat API request failed:', status ? String(status) : error?.message);
+        const { response, config } = error ?? {};
+        // 只取路径：config.url 带 access_token 查询串
+        const endpoint = `${config?.method?.toUpperCase()} ${(config?.url ?? '').split('?')[0]}`;
+
+        // 超时、连接中断、或 2xx 响应被截断：请求可能已被微信执行
+        if (!response || (response.status >= 200 && response.status < 300)) {
+          const detail = error?.message ?? '无响应';
+          logger.error(`Wechat API request failed: ${endpoint} ${detail}`);
+          error.message =
+            `微信接口 ${endpoint} 没有收到完整响应（${detail}）：微信可能已执行该操作，` +
+            '是否产生修改无法确认；写入/发送/发布类操作请先用读取接口核对，不要直接重试。';
+          throw error;
+        }
+
+        const blockedByWaf = typeof response.data === 'string' && response.data.includes('waf.tencent.com');
+        logger.error(`Wechat API request failed: HTTP ${response.status} ${endpoint}${blockedByWaf ? ' (WAF)' : ''}`);
+
+        if (blockedByWaf) {
+          error.message =
+            `微信接口 ${endpoint} 被网关 WAF 拦截（HTTP ${response.status}）：请求未到达微信接口，没有 errcode/rid，本次调用未产生修改。` +
+            (endpoint.includes('/cgi-bin/draft/')
+              ? '通常是正文里的代码样本触发了内容拦截，请告知用户，由用户决定如何调整正文后再重试，不要自行改写或用占位内容试探。'
+              : '');
+        } else if (response.status >= 500) {
+          const errcode = typeof response.data === 'object' && response.data !== null
+            ? (response.data as { errcode?: number }).errcode
+            : undefined;
+          error.message =
+            `微信接口 ${endpoint} 返回 HTTP ${response.status}：网关没有拿到可用响应，微信后端可能已执行该操作，` +
+            '是否产生修改无法确认；请先用读取接口核对，不要直接重试。' +
+            (errcode !== undefined ? ` 响应 errcode: ${errcode}` : '');
+        } else {
+          error.message = `微信接口 ${endpoint} 返回 HTTP ${response.status}：请求未到达微信业务接口，没有 errcode/rid。`;
+        }
         throw error;
       }
     );
