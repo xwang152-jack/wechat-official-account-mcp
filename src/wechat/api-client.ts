@@ -402,6 +402,9 @@ export class WechatApiClient {
       remark: raw.remark ?? null,
       groupId: raw.groupid ?? null,
       tagidList: raw.tagid_list ?? [],
+      subscribeScene: raw.subscribe_scene ?? null,
+      qrScene: raw.qr_scene ?? null,
+      qrSceneStr: raw.qr_scene_str ?? null,
     };
   }
 
@@ -420,6 +423,9 @@ export class WechatApiClient {
     remark?: string;
     groupId?: number;
     tagidList?: number[];
+    subscribeScene?: string;
+    qrScene?: number;
+    qrSceneStr?: string;
   }> {
     try {
       const response = await this.httpClient.get('/cgi-bin/user/info', {
@@ -455,6 +461,10 @@ export class WechatApiClient {
       unionId?: string;
       remark?: string;
       groupId?: number;
+      tagidList?: number[];
+      subscribeScene?: string;
+      qrScene?: number;
+      qrSceneStr?: string;
     }>;
   }> {
     try {
@@ -617,7 +627,11 @@ export class WechatApiClient {
       });
 
       if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Batch tagging failed: ${response.data.errmsg} (${response.data.errcode})`);
+        const failed: string[] = response.data.fail_openid_list ?? [];
+        throw new Error(
+          `Batch tagging failed: ${response.data.errmsg} (${response.data.errcode})` +
+          (failed.length ? `；失败的 openid：${failed.join(',')}` : '')
+        );
       }
 
       return response.data;
@@ -638,7 +652,11 @@ export class WechatApiClient {
       });
 
       if (response.data.errcode && response.data.errcode !== 0) {
-        throw new Error(`Batch untagging failed: ${response.data.errmsg} (${response.data.errcode})`);
+        const failed: string[] = response.data.fail_openid_list ?? [];
+        throw new Error(
+          `Batch untagging failed: ${response.data.errmsg} (${response.data.errcode})` +
+          (failed.length ? `；失败的 openid：${failed.join(',')}` : '')
+        );
       }
 
       return response.data;
@@ -651,7 +669,7 @@ export class WechatApiClient {
   /**
    * 获取标签下用户列表
    */
-  async getTagUsers(tagId: string, nextOpenId?: string): Promise<{
+  async getTagUsers(tagId: number, nextOpenId?: string): Promise<{
     count: number;
     data: { openid: string[] };
     next_openid: string;
@@ -2018,12 +2036,11 @@ export class WechatApiClient {
   /**
    * 添加客服账号
    */
-  async addKfAccount(kfAccount: string, nickname: string, password: string): Promise<{ errcode: number; errmsg: string }> {
+  async addKfAccount(kfAccount: string, nickname: string): Promise<{ errcode: number; errmsg: string }> {
     try {
       const response = await this.httpClient.post('/customservice/kfaccount/add', {
         kf_account: kfAccount,
         nickname,
-        password,
       });
 
       if (response.data.errcode && response.data.errcode !== 0) {
@@ -2040,12 +2057,11 @@ export class WechatApiClient {
   /**
    * 修改客服账号
    */
-  async updateKfAccount(kfAccount: string, nickname: string, password: string): Promise<{ errcode: number; errmsg: string }> {
+  async updateKfAccount(kfAccount: string, nickname: string): Promise<{ errcode: number; errmsg: string }> {
     try {
       const response = await this.httpClient.post('/customservice/kfaccount/update', {
         kf_account: kfAccount,
         nickname,
-        password,
       });
 
       if (response.data.errcode && response.data.errcode !== 0) {
@@ -2088,6 +2104,11 @@ export class WechatApiClient {
       kf_nick: string;
       kf_id: string;
       kf_headimgurl: string;
+      kf_wx?: string;
+      kf_openid?: string;
+      invite_wx?: string;
+      invite_expire_time?: number;
+      invite_status?: number;
     }>;
   }> {
     try {

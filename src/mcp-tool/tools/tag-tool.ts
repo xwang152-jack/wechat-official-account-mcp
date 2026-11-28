@@ -19,7 +19,7 @@ const tagToolSchema = z.object({
   ]),
   tagName: tagNameSchema.optional(),
   tagId: tagIdSchema.optional(),
-  openIdList: z.array(z.string().min(1, 'OpenID不能为空')).optional(),
+  openIdList: z.array(z.string().min(1, 'OpenID不能为空')).max(50, '一次最多操作 50 个 openid').optional(),
   nextOpenId: z.string().optional(),
 });
 
@@ -38,8 +38,9 @@ export const tagMcpTool: McpTool = {
     ]),
     tagName: tagNameSchema.optional(),
     tagId: tagIdSchema.optional(),
-    openIdList: z.array(z.string().min(1, 'OpenID不能为空')).optional(),
-    nextOpenId: z.string().optional(),
+    openIdList: z.array(z.string().min(1, 'OpenID不能为空')).max(50).optional()
+      .describe('用户 OpenID 列表（批量打/取消标签时必填，一次最多 50 个）'),
+    nextOpenId: z.string().optional().describe('分页游标：首次不填，下一页传上一页返回的 nextOpenId'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = tagToolSchema.parse(params);
@@ -141,13 +142,13 @@ export const tagMcpTool: McpTool = {
           throw new Error('get_tag_users 操作需要 tagId 参数');
         }
 
-        const result = await apiClient.getTagUsers(String(validated.tagId), validated.nextOpenId);
+        const result = await apiClient.getTagUsers(validated.tagId, validated.nextOpenId);
         return jsonResult({
           action: 'get_tag_users',
           tagId: validated.tagId,
           count: result.count,
           openids: result.data?.openid ?? [],
-          nextOpenid: result.next_openid || null,
+          nextOpenId: result.next_openid || null,
         });
       }
 

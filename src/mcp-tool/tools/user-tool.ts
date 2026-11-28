@@ -4,7 +4,10 @@ import { jsonResult } from '../json-result.js';
 
 // 验证 Schema
 const openIdSchema = z.string().min(1, 'OpenID不能为空');
-const remarkSchema = z.string().max(50, '备注名不能超过50个字符').optional();
+const remarkSchema = z.string()
+  .refine(v => Buffer.byteLength(v, 'utf8') < 30, '备注名必须小于 30 字节（中文约 10 个字以内）')
+  .optional()
+  .describe('备注名（小于 30 字节；仅认证服务号可调用）');
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式不正确，应为YYYY-MM-DD');
 const langSchema = z.enum(['zh_CN', 'zh_TW', 'en']);
 
@@ -66,7 +69,7 @@ export const userMcpTool: McpTool = {
           total: result.total,
           count: result.count,
           openids: result.data?.openid ?? [],
-          nextOpenid: result.nextOpenid || null,
+          nextOpenId: result.nextOpenid || null,
         });
       }
 
@@ -91,6 +94,11 @@ export const userMcpTool: McpTool = {
           subscribeTime: user.subscribeTime ?? null,
           unionId: user.unionId ?? null,
           remark: user.remark ?? null,
+          groupId: user.groupId ?? null,
+          tagidList: user.tagidList ?? [],
+          subscribeScene: user.subscribeScene ?? null,
+          qrScene: user.qrScene ?? null,
+          qrSceneStr: user.qrSceneStr ?? null,
         });
       }
 
@@ -106,10 +114,10 @@ export const userMcpTool: McpTool = {
         const result = await apiClient.batchGetUserInfo(validated.openIdList, validated.lang);
         const users = result.user_info_list.map(user => ({
           openid: user.openid,
-          nickname: user.nickname,
-          subscribe: user.subscribe,
+          nickname: user.nickname ?? null,
+          subscribe: user.subscribe ?? null,
           subscribed: user.subscribe === 1,
-          sex: user.sex,
+          sex: user.sex ?? null,
           language: user.language ?? null,
           city: user.city ?? null,
           province: user.province ?? null,
@@ -119,6 +127,10 @@ export const userMcpTool: McpTool = {
           unionId: user.unionId ?? null,
           remark: user.remark ?? null,
           groupId: user.groupId ?? null,
+          tagidList: user.tagidList ?? [],
+          subscribeScene: user.subscribeScene ?? null,
+          qrScene: user.qrScene ?? null,
+          qrSceneStr: user.qrSceneStr ?? null,
         }));
 
         return jsonResult({
