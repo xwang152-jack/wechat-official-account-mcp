@@ -703,18 +703,16 @@ export class WechatApiClient {
   }
 
   /**
-   * 把工具层的菜单结构（camelCase）转换为微信要求的字段名（snake_case）。
-   * 按钮的 mediaId 需映射为 media_id，且要递归处理 sub_button。
+   * 菜单按钮按微信字段原样透传（appid/pagepath/article_id/media_id 都是接口字段），
+   * 仅兼容旧调用方传入的 camelCase mediaId，并递归处理 sub_button。
    */
   private buildMenuPayload(menuData: {
     button: Array<{ type?: string; name: string; key?: string; url?: string; mediaId?: string; sub_button?: Array<any> }>;
   }): Record<string, unknown> {
     const mapButton = (btn: any): Record<string, unknown> => {
-      const out: Record<string, unknown> = { name: btn.name };
-      if (btn.type !== undefined) out.type = btn.type;
-      if (btn.key !== undefined) out.key = btn.key;
-      if (btn.url !== undefined) out.url = btn.url;
-      if (btn.mediaId !== undefined) out.media_id = btn.mediaId;
+      const { mediaId, ...rest } = btn;
+      const out: Record<string, unknown> = { ...rest };
+      if (mediaId !== undefined && out.media_id === undefined) out.media_id = mediaId;
       if (Array.isArray(btn.sub_button)) out.sub_button = btn.sub_button.map(mapButton);
       return out;
     };
@@ -729,6 +727,7 @@ export class WechatApiClient {
     menu: {
       button: Array<any>;
     };
+    conditionalmenu?: Array<any>;
   }> {
     try {
       const response = await this.httpClient.get('/cgi-bin/menu/get');
@@ -1716,7 +1715,11 @@ export class WechatApiClient {
   /**
    * 短 key 还原长信息
    */
-  async fetchShorten(shortKey: string): Promise<{ long_data: string }> {
+  async fetchShorten(shortKey: string): Promise<{
+    long_data: string;
+    create_time?: number;
+    expire_seconds?: number;
+  }> {
     try {
       const response = await this.httpClient.post('/cgi-bin/shorten/fetch', {
         short_key: shortKey,
@@ -1726,7 +1729,11 @@ export class WechatApiClient {
         throw new Error(`Fetch short key failed: ${response.data.errmsg} (${response.data.errcode})`);
       }
 
-      return { long_data: response.data.long_data };
+      return {
+        long_data: response.data.long_data,
+        create_time: response.data.create_time,
+        expire_seconds: response.data.expire_seconds,
+      };
     } catch (error) {
       logger.error('Failed to fetch short key:', (error as any)?.message ?? String(error));
       throw error;
@@ -2128,6 +2135,7 @@ export class WechatApiClient {
       used: number;
       remain: number;
     };
+    rate_limit?: { call_count: number; refresh_second: number };
   }> {
     try {
       const response = await this.httpClient.post('/cgi-bin/openapi/quota/get', {
@@ -2177,6 +2185,7 @@ export class WechatApiClient {
       request_url: string;
       request_body: string;
       response_body: string;
+      client_ip?: string;
     };
   }> {
     try {
@@ -2220,7 +2229,7 @@ export class WechatApiClient {
     result_list: Array<{
       ori_openid: string;
       new_openid: string;
-      errmsg?: string;
+      err_msg?: string;
     }>;
   }> {
     try {

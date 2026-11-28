@@ -43,6 +43,7 @@ export const menuMcpTool: McpTool = {
         return jsonResult({
           action: 'get',
           buttons: result.menu?.button ?? [],
+          conditionalMenus: result.conditionalmenu ?? [],
         });
       }
 

@@ -14,8 +14,9 @@ const accountToolSchema = z.object({
   ]),
   cgiPath: z.string().optional().describe('API 路径（如 /cgi-bin/message/custom/send）'),
   rid: z.string().optional().describe('接口报错返回的 rid'),
-  fromAppId: z.string().optional().describe('转换 openid 时的原 AppID'),
-  openIdList: z.array(z.string()).optional().describe('需要转换的 openid 列表'),
+  fromAppId: z.string().optional().describe('原账号的原始ID（gh_ 开头，不是 AppID）'),
+  openIdList: z.array(z.string()).max(100, '一次最多转换 100 个 openid').optional()
+    .describe('需要转换的 openid 列表（一次最多 100 个，且必须是旧账号当前关注的用户）'),
 });
 
 export const accountMcpTool: McpTool = {
@@ -38,8 +39,9 @@ export const accountMcpTool: McpTool = {
     ),
     cgiPath: z.string().optional().describe('API 路径（get_quota、clear_api_quota 时必需）'),
     rid: z.string().optional().describe('接口报错返回的 rid（get_rid_info 时必需）'),
-    fromAppId: z.string().optional().describe('原 AppID（change_openid 时必需）'),
-    openIdList: z.array(z.string()).optional().describe('需要转换的 openid 列表（change_openid 时必需）'),
+    fromAppId: z.string().optional().describe('原账号的原始ID（gh_ 开头，不是 AppID；change_openid 时必需）'),
+    openIdList: z.array(z.string()).optional()
+      .describe('需要转换的 openid 列表（change_openid 时必需，一次最多 100 个）'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient) => {
     const args = accountToolSchema.parse(params);
@@ -64,6 +66,7 @@ export const accountMcpTool: McpTool = {
           dailyLimit: result.quota?.daily_limit ?? null,
           used: result.quota?.used ?? null,
           remain: result.quota?.remain ?? null,
+          rateLimit: result.rate_limit ?? null,
         });
       }
 
@@ -95,6 +98,7 @@ export const accountMcpTool: McpTool = {
           requestUrl: request.request_url || null,
           requestBody: request.request_body || null,
           responseBody: request.response_body || null,
+          clientIp: request.client_ip || null,
         });
       }
 
@@ -119,7 +123,7 @@ export const accountMcpTool: McpTool = {
         const items = (result.result_list || []).map(item => ({
           oriOpenid: item.ori_openid,
           newOpenid: item.new_openid || null,
-          error: item.errmsg || null,
+          error: item.err_msg || null,
         }));
         return jsonResult({
           action: 'change_openid',

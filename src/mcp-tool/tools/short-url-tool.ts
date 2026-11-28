@@ -52,6 +52,10 @@ export const shortUrlMcpTool: McpTool = {
       action: 'fetch',
       shortKey: args.shortKey,
       longData: result.long_data,
+      createTime: result.create_time
+        ? new Date(result.create_time * 1000).toISOString()
+        : null,
+      remainingExpireSeconds: result.expire_seconds ?? null,
     });
   },
 };

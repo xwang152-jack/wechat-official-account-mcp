@@ -32,14 +32,14 @@ const SPECS: Array<[string, string | null, ActionMode, string]> = [
   // ── 认证与账号 ──────────────────────────────────────────────
   ['wechat_auth', 'configure', 'w', '配置公众号 appId 与 appSecret'],
   ['wechat_auth', 'get_token', 'r', '获取当前 Access Token（自动刷新）'],
-  ['wechat_auth', 'refresh_token', 'w', '强制刷新 Access Token'],
+  ['wechat_auth', 'refresh_token', 'w', '重新获取 Access Token（稳定版模式在有效期内会返回同一 token，不强制失效）'],
   ['wechat_auth', 'get_config', 'r', '查看当前认证配置'],
   ['wechat_account', 'get_quota', 'r', '查询指定接口的每日调用额度与剩余次数'],
   ['wechat_account', 'get_rid_info', 'r', '用接口报错返回的 rid 查询请求/响应详情，定位故障'],
   ['wechat_account', 'get_api_domain_ip', 'r', '获取微信 API 服务器 IP 列表'],
-  ['wechat_account', 'clear_quota', 'd', '重置全部接口的每日调用次数'],
+  ['wechat_account', 'clear_quota', 'd', '重置全部接口的每日调用次数（每账号每月仅 10 次清零机会）'],
   ['wechat_account', 'clear_api_quota', 'd', '重置指定接口的每日调用次数'],
-  ['wechat_account', 'change_openid', 'd', '账号迁移后把旧 AppID 的 openid 转换为新 AppID 的 openid'],
+  ['wechat_account', 'change_openid', 'r', '账号迁移后把旧账号（原始ID gh_ 开头）的 openid 转换为新账号的 openid'],
 
   // ── 草稿 ──────────────────────────────────────────────────
   ['wechat_draft', 'add', 'w', '新建草稿，支持图文消息(news)与图片消息(newspic)'],
