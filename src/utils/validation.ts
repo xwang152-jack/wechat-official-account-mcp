@@ -13,6 +13,8 @@ export const ALLOWED_MEDIA_TYPES = [
   'audio/mp3',
   'audio/mpeg',
   'audio/amr',
+  'audio/wav',
+  'audio/wma',
   'video/mp4',
 ] as const;
 
@@ -20,7 +22,7 @@ export const ALLOWED_MEDIA_TYPES = [
  * 文件大小限制 (字节)
  */
 export const FILE_SIZE_LIMITS = {
-  image: 2 * 1024 * 1024, // 2MB
+  image: 10 * 1024 * 1024, // 10MB（永久素材文档；临时素材同理）
   voice: 2 * 1024 * 1024, // 2MB
   video: 10 * 1024 * 1024, // 10MB
   thumb: 64 * 1024, // 64KB

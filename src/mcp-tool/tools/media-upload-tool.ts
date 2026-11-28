@@ -94,28 +94,21 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
     }
 
     case 'get': {
-      if (!mediaId) {
-        throw new Error('素材ID不能为空');
-      }
-
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const result = await apiClient.get(`/cgi-bin/media/get?media_id=${mediaId}`) as any;
-
+      // 该接口返回二进制流，工具通道只能回传文本，不能假装下载成功
       return jsonResult({
         action: 'get',
-        mediaId,
-        downloaded: true,
+        mediaId: mediaId ?? null,
+        supported: false,
+        reason: '临时素材下载返回二进制流，当前工具通道不支持；临时素材 3 天后失效，长期使用请改用永久素材',
       });
     }
 
     case 'list': {
+      // 微信没有“列出临时素材”的接口，不能返回 count:0 让调用方误以为素材为空
       return jsonResult({
         action: 'list',
         supported: false,
-        count: 0,
-        total: null,
-        items: [],
-        reason: '临时素材列表功能暂不支持，临时素材有效期为3天，建议使用永久素材功能',
+        reason: '微信没有临时素材列表接口；临时素材 3 天后失效，长期使用请改用永久素材',
       });
     }
 

@@ -1079,6 +1079,34 @@ export class WechatApiClient {
   // ==================== 数据统计 API ====================
 
   /**
+   * datacube 接口统一为 POST /datacube/<name>，日期区间走 JSON body。
+   * 旧实现误用 GET /cgi-bin/datacube/<name>，该路径不存在（实测 404）。
+   */
+  private async postDatacube(name: string, beginDate: string, endDate: string): Promise<any> {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (endDate >= today) {
+      throw new Error(`datacube 接口的 endDate 最晚为昨日（收到 ${endDate}）`);
+    }
+
+    const response = await this.httpClient.post(`/datacube/${name}`, {
+      begin_date: beginDate,
+      end_date: endDate,
+    });
+
+    if (response.data.errcode && response.data.errcode !== 0) {
+      throw new Error(`Get ${name} failed: ${response.data.errmsg} (${response.data.errcode})`);
+    }
+
+    // 文档示例把 is_delay 写成字符串，统一成 boolean，避免 "false" 被当成真值
+    if (response.data && typeof response.data === 'object' && 'is_delay' in response.data) {
+      response.data.is_delay = response.data.is_delay === true || response.data.is_delay === 'true';
+    }
+
+    return response.data;
+  }
+
+  /**
    * 获取图文群发每日数据
    * @deprecated 官方已标注「本接口已停止维护」，请改用 getArticleRead / getArticleShare / getBizSummary / getArticleTotalDetail
    */

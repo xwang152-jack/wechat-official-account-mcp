@@ -53,18 +53,18 @@ const SPECS: Array<[string, string | null, ActionMode, string]> = [
   ['wechat_publish', 'submit', 'w', '将草稿提交发布（异步，需轮询状态）'],
   ['wechat_publish', 'get', 'r', '查询发布任务状态与详情'],
   ['wechat_publish', 'list', 'r', '获取已成功发布的消息列表'],
-  ['wechat_publish', 'delete', 'd', '删除已发布文章，操作不可逆'],
+  ['wechat_publish', 'delete', 'd', '按 article_id + index（从 1 开始）删除已发布文章，操作不可逆'],
 
   // ── 素材 ──────────────────────────────────────────────────
   ['wechat_permanent_media', 'add', 'w', '新增永久素材（图片/语音/视频/图文）'],
   ['wechat_permanent_media', 'get', 'r', '获取永久素材详情'],
   ['wechat_permanent_media', 'list', 'r', '分类型获取永久素材列表'],
   ['wechat_permanent_media', 'count', 'r', '获取永久素材总数，用于判断配额占用'],
-  ['wechat_permanent_media', 'update', 'd', '按索引更新永久图文素材中的指定文章'],
+  ['wechat_permanent_media', 'update', 'd', '按索引更新永久图文素材中的指定文章（旧版接口，官方将下线；新流程用 wechat_draft.update）'],
   ['wechat_permanent_media', 'delete', 'd', '删除永久素材'],
   ['wechat_media_upload', 'upload', 'w', '上传临时素材（图片/语音/视频/缩略图），3 天后失效'],
-  ['wechat_media_upload', 'get', 'r', '获取临时素材'],
-  ['wechat_media_upload', 'list', 'r', '列出已上传的临时素材'],
+  ['wechat_media_upload', 'get', 'r', '获取临时素材（返回二进制流，工具通道不支持，仅返回说明）'],
+  ['wechat_media_upload', 'list', 'r', '临时素材列表（微信无此接口，返回不支持说明）'],
   ['wechat_upload_img', null, 'w', '上传图文消息内所需图片，不占用素材库配额'],
 
   // ── 用户与标签 ────────────────────────────────────────────

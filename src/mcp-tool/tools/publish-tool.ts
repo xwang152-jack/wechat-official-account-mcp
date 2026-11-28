@@ -6,9 +6,13 @@ import { jsonResult } from '../json-result.js';
 const publishToolSchema = z.object({
   action: z.enum(['submit', 'get', 'delete', 'list']),
   mediaId: z.string().optional(),
-  publishId: z.string().optional(),
-  offset: z.number().optional(),
-  count: z.number().optional(),
+  // submit 返回的 publish_id 是数字，submit → get 的正常流程不能被 z.string() 卡住
+  publishId: z.union([z.string(), z.number()]).transform(String).optional(),
+  // freepublish/delete 要求 article_id，index 从 1 开始；不传 index 会删除该消息下全部文章
+  articleId: z.string().optional(),
+  index: z.number().int().min(1).optional(),
+  offset: z.number().int().min(0).optional(),
+  count: z.number().int().min(1).max(20).optional(),
 });
 
 /**
@@ -32,6 +36,8 @@ async function handlePublishCore(
   params: {
     mediaId?: string;
     publishId?: string;
+    articleId?: string;
+    index?: number;
     offset?: number;
     count?: number;
   },
@@ -52,6 +58,7 @@ async function handlePublishCore(
       return jsonResult({
         action: 'submit',
         publishId: result.publish_id ?? null,
+        msgDataId: result.msg_data_id ?? null,
         mediaId,
       });
     }
@@ -86,19 +93,25 @@ async function handlePublishCore(
     }
 
     case 'delete': {
-      const { publishId: deletePublishId } = params;
+      const { articleId, index } = params;
 
-      if (!deletePublishId) {
-        throw new Error('发布ID不能为空');
+      if (!articleId) {
+        throw new Error('删除已发布文章需要 articleId（freepublish/get 返回的 article_id）');
+      }
+      // 文档：index 从 1 开始，省略或 0 会删除该消息下的全部文章
+      if (index === undefined) {
+        throw new Error('删除已发布文章必须显式提供 index（从 1 开始），以免误删多图文中的全部文章');
       }
 
       await apiClient.post('/cgi-bin/freepublish/delete', {
-        publish_id: deletePublishId
+        article_id: articleId,
+        index,
       }) as any;
 
       return jsonResult({
         action: 'delete',
-        publishId: deletePublishId,
+        articleId,
+        index,
         deleted: true,
       });
     }
@@ -149,9 +162,9 @@ async function handlePublishCore(
 async function handlePublishTool(context: WechatToolContext): Promise<WechatToolResult> {
   const { args, apiClient } = context;
   const validatedArgs = publishToolSchema.parse(args);
-  const { action, mediaId, publishId, offset, count } = validatedArgs;
+  const { action, mediaId, publishId, articleId, index, offset, count } = validatedArgs;
 
-  return handlePublishCore(action, { mediaId, publishId, offset, count }, apiClient);
+  return handlePublishCore(action, { mediaId, publishId, articleId, index, offset, count }, apiClient);
 }
 
 /**
@@ -159,9 +172,9 @@ async function handlePublishTool(context: WechatToolContext): Promise<WechatTool
  */
 async function handlePublishMcpTool(args: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> {
   const validatedArgs = publishToolSchema.parse(args);
-  const { action, mediaId, publishId, offset, count } = validatedArgs;
+  const { action, mediaId, publishId, articleId, index, offset, count } = validatedArgs;
 
-  return handlePublishCore(action, { mediaId, publishId, offset, count }, apiClient);
+  return handlePublishCore(action, { mediaId, publishId, articleId, index, offset, count }, apiClient);
 }
 
 /**
@@ -201,9 +214,12 @@ export const publishMcpTool: McpTool = {
     '管理微信公众号文章发布（freepublish）。注意：自 2025 年 7 月起，个人主体、企业未认证主体已被回收发布接口权限，' +
     '公众号（原订阅号）需完成微信认证方可调用，服务号可直接调用。',
   inputSchema: {
-    action: z.enum(['submit', 'get', 'delete', 'list']).describe('操作类型：submit(提交发布), get(查询状态), delete(删除发布), list(发布列表)'),
+    action: z.enum(['submit', 'get', 'delete', 'list']).describe('操作类型：submit(提交发布), get(查询状态), delete(删除已发布文章), list(发布列表)'),
     mediaId: z.string().optional().describe('草稿 Media ID（提交发布时必需）'),
-    publishId: z.string().optional().describe('发布 ID（查询状态、删除时必需）'),
+    publishId: z.union([z.string(), z.number()]).transform(String).optional()
+      .describe('发布 ID（查询状态时必需；submit 返回的数字可直接传入）'),
+    articleId: z.string().optional().describe('已发布文章 ID（删除时必需，取自 get 的 articleId）'),
+    index: z.number().int().min(1).optional().describe('要删除的文章序号（从 1 开始；删除时必需，避免误删全部）'),
     offset: z.number().optional().describe('偏移量（列表时使用）'),
     count: z.number().optional().describe('数量（列表时使用，1-20）'),
   },

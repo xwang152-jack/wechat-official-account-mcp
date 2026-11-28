@@ -152,18 +152,24 @@ async function handlePermanentMediaTool(args: unknown, apiClient: WechatApiClien
         throw new Error('素材ID不能为空');
       }
 
-      const result = await apiClient.post('/cgi-bin/material/get_material', {
-        media_id: mediaId
-      }) as any;
+      const result: any = await apiClient.getPermanentMaterial(mediaId);
 
-      // 如果是图文素材，返回详细信息
+      // 文档：图片/语音/缩略图直接返回素材二进制内容，只能如实说明工具通道不传文件
+      if (result.binary) {
+        return jsonResult({
+          action: 'get',
+          mediaId,
+          supported: false,
+          reason: '图片/语音/缩略图类永久素材返回二进制流，当前工具通道不返回文件内容',
+        });
+      }
+
+      // 图文素材
       if (result.news_item) {
         return jsonResult({
           action: 'get',
           mediaId,
           type: 'news',
-          createTime: result.create_time ? new Date(result.create_time * 1000).toISOString() : null,
-          url: null,
           newsItems: result.news_item.map((item: any) => ({
             title: item.title,
             author: item.author || null,
@@ -175,12 +181,22 @@ async function handlePermanentMediaTool(args: unknown, apiClient: WechatApiClien
         });
       }
 
-      // 如果是其他类型素材，返回基本信息
+      // 视频素材返回 title/description/down_url
+      if (result.down_url !== undefined || result.title !== undefined) {
+        return jsonResult({
+          action: 'get',
+          mediaId,
+          type: 'video',
+          title: result.title ?? null,
+          description: result.description ?? null,
+          downUrl: result.down_url ?? null,
+        });
+      }
+
       return jsonResult({
         action: 'get',
         mediaId,
         type: result.type ?? null,
-        createTime: result.create_time ? new Date(result.create_time * 1000).toISOString() : null,
         url: result.url ?? null,
       });
     }
@@ -208,6 +224,15 @@ async function handlePermanentMediaTool(args: unknown, apiClient: WechatApiClien
 
       if (!listType) {
         throw new Error('素材类型不能为空');
+      }
+      if (listType === 'thumb') {
+        throw new Error('batchget_material 只支持 image/voice/video/news，缩略图不能单独列出');
+      }
+      if (!Number.isInteger(count) || count < 1 || count > 20) {
+        throw new Error('count 必须在 1~20 之间');
+      }
+      if (!Number.isInteger(offset) || offset < 0) {
+        throw new Error('offset 必须是非负整数');
       }
 
       const result = await apiClient.post('/cgi-bin/material/batchget_material', {
@@ -277,7 +302,9 @@ async function handlePermanentMediaTool(args: unknown, apiClient: WechatApiClien
  */
 export const permanentMediaTool: McpTool = {
   name: 'wechat_permanent_media',
-  description: '管理微信公众号永久素材，支持添加、更新、获取、删除、列表和统计操作',
+  description:
+    '管理微信公众号永久素材，支持添加、更新、获取、删除、列表和统计操作。' +
+    '注意：type=news 的 add 与 update 走旧的图文素材接口，官方将下线；新流程请用 wechat_draft 的 add/update。',
   inputSchema: {
     action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count']).describe('操作类型：add-添加素材, update-更新永久图文素材, get-获取素材, delete-删除素材, list-获取素材列表, count-获取素材总数'),
     type: z.enum(['image', 'voice', 'video', 'thumb', 'news']).optional().describe('素材类型：image-图片, voice-语音, video-视频, thumb-缩略图, news-图文素材'),
