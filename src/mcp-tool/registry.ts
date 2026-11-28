@@ -46,7 +46,7 @@ const SPECS: Array<[string, string | null, ActionMode, string]> = [
   ['wechat_draft', 'get', 'r', '获取草稿详情'],
   ['wechat_draft', 'list', 'r', '获取草稿列表（分页）'],
   ['wechat_draft', 'count', 'r', '获取草稿总数'],
-  ['wechat_draft', 'update', 'd', '按索引更新草稿中的指定文章（覆盖原内容）'],
+  ['wechat_draft', 'update', 'd', '按索引更新草稿中的指定文章（整篇覆盖，未提供的字段会被清空；改前先用 get 取回全文）'],
   ['wechat_draft', 'delete', 'd', '删除草稿'],
 
   // ── 发布 ──────────────────────────────────────────────────

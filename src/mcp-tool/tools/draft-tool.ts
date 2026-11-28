@@ -160,24 +160,37 @@ async function handleDraftOperations(
         media_id: mediaId
       }) as any;
 
+      // 输出与 draftArticleSchema 同形，可直接回填 update（update 是整篇覆盖）
       const articles = result.news_item.map((item: any, index: number) => ({
         index,
         title: item.title ?? null,
-        author: item.author || null,
-        digest: item.digest || null,
+        author: item.author || undefined,
+        digest: item.digest || undefined,
         content: item.content ?? null,
-        contentSourceUrl: item.content_source_url || null,
-        thumbMediaId: item.thumb_media_id ?? null,
-        showCoverPic: item.show_cover_pic ?? null,
-        articleType: item.article_type ?? null,
-        imageInfo: item.image_info ?? null,
+        contentSourceUrl: item.content_source_url || undefined,
+        thumbMediaId: item.thumb_media_id || undefined,
+        showCoverPic: item.show_cover_pic ?? undefined,
+        articleType: item.article_type ?? undefined,
+        needOpenComment: item.need_open_comment ?? undefined,
+        onlyFansCanComment: item.only_fans_can_comment ?? undefined,
+        imageInfo: item.image_info?.image_list?.length
+          ? { imageList: item.image_info.image_list.map((img: any) => ({ imageMediaId: img.image_media_id })) }
+          : undefined,
+        coverInfo: item.cover_info?.crop_percent_list?.length
+          ? { cropPercentList: item.cover_info.crop_percent_list.map((crop: any) => ({
+              ratio: crop.ratio, x1: crop.x1, y1: crop.y1, x2: crop.x2, y2: crop.y2,
+            })) }
+          : undefined,
+        productInfo: item.product_info?.footer_product_info?.product_key
+          ? { footerProductInfo: { productKey: item.product_info.footer_product_info.product_key } }
+          : undefined,
+        url: item.url ?? undefined,
       }));
 
       return jsonResult({
         action: 'get',
         mediaId,
-        createTime: result.create_time ? new Date(result.create_time * 1000).toISOString() : null,
-        updateTime: result.update_time ? new Date(result.update_time * 1000).toISOString() : null,
+        // draft/get 只返回 news_item，没有 create_time/update_time
         articleCount: articles.length,
         articles,
       });
@@ -211,15 +224,15 @@ async function handleDraftOperations(
 
       const items = result.item.map((item: any) => {
         const newsItems: any[] = item.content.news_item;
-        const firstArticle = newsItems[0];
+        const firstArticle = newsItems[0] || {};
 
         return {
           mediaId: item.media_id,
           title: firstArticle.title ?? null,
           author: firstArticle.author || null,
           articleCount: newsItems.length,
-          createTime: item.content.create_time ? new Date(item.content.create_time * 1000).toISOString() : null,
-          updateTime: item.content.update_time ? new Date(item.content.update_time * 1000).toISOString() : null,
+          // 文档里 update_time 在 item 层级；batchget 不返回 create_time
+          updateTime: item.update_time ? new Date(item.update_time * 1000).toISOString() : null,
         };
       });
 
@@ -234,7 +247,7 @@ async function handleDraftOperations(
     }
 
     case 'count': {
-      const result = await apiClient.post('/cgi-bin/draft/count') as any;
+      const result = await apiClient.get('/cgi-bin/draft/count') as any;
 
       return jsonResult({
         action: 'count',
