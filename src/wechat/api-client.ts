@@ -47,14 +47,32 @@ export class WechatApiClient {
 
         // token 可能被其他进程/工具提前顶掉，过期前就失效：刷新后重试一次。
         // 这些 errcode 表示网关在校验凭据阶段就拒绝了请求，重试不会重复执行业务。
-        const data = response.data as { errcode?: number } | null;
-        const errcode = data && typeof data === 'object' ? data.errcode : undefined;
+        let errcode: number | undefined;
+        const data = response.data;
+        if (Buffer.isBuffer(data)) {
+          // arraybuffer 响应（如 get_material）里错误同样是 JSON 文本
+          const text = data.toString('utf8');
+          if (/^\s*\{/.test(text)) {
+            try {
+              errcode = JSON.parse(text)?.errcode;
+            } catch {
+              // 二进制素材，不是错误响应
+            }
+          }
+        } else if (data && typeof data === 'object' && !(data instanceof ArrayBuffer)) {
+          errcode = (data as { errcode?: number }).errcode;
+        }
+
         const config = response.config as typeof response.config & { _tokenRetried?: boolean };
         if (errcode !== undefined && TOKEN_ERRCODES.has(errcode) && !config._tokenRetried) {
           config._tokenRetried = true;
           logger.warn(`Wechat API token rejected (errcode ${errcode}), refreshing and retrying once`);
           const usedToken = /[?&]access_token=([^&]*)/.exec(config.url ?? '')?.[1];
           await this.authManager.refreshAccessTokenOnce(usedToken);
+          // form-data 是单次可读流，重放只会发出空 body；刷新缓存后由调用方决定是否重试
+          if (config.data instanceof FormData || typeof (config.data as { pipe?: unknown })?.pipe === 'function') {
+            return response;
+          }
           // 去掉旧 token，让请求拦截器注入新的
           config.url = (config.url ?? '')
             .replace(/([?&])access_token=[^&]*/, '$1')
@@ -137,6 +155,8 @@ export class WechatApiClient {
           headers: {
             ...formData.getHeaders(),
           },
+          // 10MB 素材在慢链路上可能超过全局 30s
+          timeout: 120000,
         }
       );
 
@@ -292,6 +312,8 @@ export class WechatApiClient {
           headers: {
             ...formData.getHeaders(),
           },
+          // 10MB 素材在慢链路上可能超过全局 30s
+          timeout: 120000,
         }
       );
 
@@ -321,6 +343,8 @@ export class WechatApiClient {
           headers: {
             ...formData.getHeaders(),
           },
+          // 10MB 素材在慢链路上可能超过全局 30s
+          timeout: 120000,
         }
       );
 

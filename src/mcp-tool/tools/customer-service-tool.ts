@@ -11,7 +11,7 @@ export const customerServiceMcpTool: McpTool = {
   description:
     '微信公众号客服消息 - 发送客服消息（文本、图片、语音、视频等），获取聊天记录。' +
     '仅认证账号可用；用户发消息后 48 小时内最多发送 5 条（菜单点击/关注/扫码场景为 1 分钟内 3 条）。' +
-    'mpnews 类型已逐步停用，新账号请改用 mpnewsarticle + article_id。',
+    'mpnews 类型已逐步停用。',
   inputSchema: {
     action: z.enum([
       'send_text',
@@ -217,7 +217,7 @@ export const customerServiceMcpTool: McpTool = {
             toUser: validated.toUser,
             msgType: 'mpnews',
             mediaId: validated.mediaId,
-            note: 'mpnews 类型已逐步停用；新账号请改用 mpnewsarticle + article_id'
+            note: 'mpnews 类型已逐步停用'
           });
         }
 

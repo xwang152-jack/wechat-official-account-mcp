@@ -65,8 +65,8 @@ export const massSendMcpTool: McpTool = {
 
     switch (validated.action) {
       case 'send_by_tag': {
-        if (validated.isToAll === undefined && !validated.tagId) {
-          throw new Error('send_by_tag 操作需要 isToAll 或 tagId 参数');
+        if (validated.isToAll !== true && validated.tagId === undefined) {
+          throw new Error('send_by_tag：isToAll 不为 true 时必须提供 tagId');
         }
         if (!validated.msgtype) {
           throw new Error('send_by_tag 操作需要 msgtype 参数');

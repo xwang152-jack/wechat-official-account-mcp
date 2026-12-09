@@ -130,6 +130,16 @@ function fakeClient(response = {}) {
   assert.deepEqual(client.calls[0], {
     method: 'getArticleRead', beginDate: '2026-01-01', endDate: '2026-01-01',
   });
+
+  await assert.rejects(
+    () => statisticsMcpTool.handler({
+      action: 'get_article_read',
+      beginDate: '2025-10-31',
+      endDate: '2025-10-31',
+    }, fakeClient({ list: [] })),
+    /2025-11-01/,
+    '发表内容数据起始日之前的查询应显式报错'
+  );
   console.log('✓ 4. 发表内容统计日期守卫');
 }
 
@@ -427,6 +437,51 @@ function fakeClient(response = {}) {
   assert.match(seen[1], /access_token=NEW/);
   assert.equal(res.data.ok, true);
   console.log('✓ 14. token 失效（40001）自动刷新并重试一次');
+
+  // multipart body 是单次可读流：只刷新 token，不重放（否则会发出空 body）
+  let token2 = 'OLD2';
+  let refreshes2 = 0;
+  const client2 = new WechatApiClient({
+    getAccessToken: async () => ({ accessToken: token2, expiresIn: 7200, expiresAt: Date.now() + 7200000 }),
+    refreshAccessTokenOnce: async () => {
+      refreshes2++;
+      token2 = 'NEW2';
+      return { accessToken: token2, expiresIn: 7200, expiresAt: Date.now() + 7200000 };
+    },
+  });
+  const { default: FormDataPkg } = await import('form-data');
+  const fd = new FormDataPkg();
+  fd.append('media', Buffer.from('x'), 'x.jpg');
+  let calls2 = 0;
+  client2.httpClient.defaults.adapter = async (config) => {
+    calls2++;
+    return { data: { errcode: 40001, errmsg: 'invalid credential' }, status: 200, statusText: 'OK', headers: {}, config };
+  };
+  await client2.httpClient.post('/cgi-bin/media/upload?type=image', fd, { headers: fd.getHeaders() });
+  assert.equal(calls2, 1, 'form-data 不应被重放');
+  assert.equal(refreshes2, 1, 'form-data 场景也应刷新 token 供后续调用');
+
+  // arraybuffer 响应里的 40001 也要识别并重试
+  let token3 = 'OLD3';
+  const client3 = new WechatApiClient({
+    getAccessToken: async () => ({ accessToken: token3, expiresIn: 7200, expiresAt: Date.now() + 7200000 }),
+    refreshAccessTokenOnce: async () => {
+      token3 = 'NEW3';
+      return { accessToken: token3, expiresIn: 7200, expiresAt: Date.now() + 7200000 };
+    },
+  });
+  let calls3 = 0;
+  client3.httpClient.defaults.adapter = async (config) => {
+    calls3++;
+    const body = calls3 === 1 ? Buffer.from('{"errcode":40001}') : Buffer.from('{"ok":true}');
+    return { data: body, status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, config };
+  };
+  const res3 = await client3.httpClient.post(
+    '/cgi-bin/material/get_material', { media_id: 'M' }, { responseType: 'arraybuffer' }
+  );
+  assert.equal(calls3, 2, 'arraybuffer 的 40001 应重试一次');
+  assert.equal(res3.data.toString(), '{"ok":true}');
+  console.log('✓ 14b. 流式 body 不重放 / arraybuffer 错误可重试');
 }
 
 // ---------- 15. search_actions 分页与跨工具参数类型 ----------

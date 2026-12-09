@@ -16,6 +16,10 @@
 - 草稿字段限制对齐官方文档：标题 32、作者 16、正文 <20000 字符且 <1M；图文最多 8 篇
 - 永久图文素材只接受 news 且强制 `thumbMediaId`，不再静默丢弃 newspic 字段
 - datacube「昨日」守卫改用北京时间，UTC 服务器凌晨不再误拒合法查询
+- token 重试不再重放单次可读的 multipart body，并能识别 arraybuffer 响应中的 40001；上传请求超时放宽到 120s
+- 评论 `msgDataId` 接受 submit 返回的字符串；群发 `isToAll:false` 时强制要求 `tagId`
+- 发表内容统计拦截 2025-11-01 之前的查询；统计描述不再把消息/接口接口标为停维护
+- 订阅消息描述改为「认证公众号/服务号」；移除未实现的 `mpnewsarticle` 建议
 - token 被微信判定失效（40001/40014/42001）时自动刷新并重试一次；token 端点返回非 JSON/无效字段时直接报错，不再缓存 `undefined`
 - SSE 全进程共享 AuthManager，避免多连接互相顶掉 token；SSE CORS 改为按白名单逐请求回显
 - `/mcp` 改为先鉴权再解析 body；统一 JSON 错误出口，不再泄漏 Express HTML 堆栈
