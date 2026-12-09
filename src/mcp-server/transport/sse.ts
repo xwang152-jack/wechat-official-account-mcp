@@ -1,6 +1,7 @@
 import express from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InitTransportServerFunction } from '../shared/index.js';
 import { createAuthManager } from '../../auth/auth-manager.js';
 import { logger } from '../../utils/logger.js';
@@ -85,30 +86,43 @@ export const initSSEServer: InitTransportServerFunction = async (
   const sseTransports = new Map<string, SSEServerTransport>();
 
   app.get('/sse', requireAuth, async (req, res) => {
-    try {
-      // 响应头由 SSEServerTransport.start()（connect 时）写入，这里不能提前 writeHead
-      const transport = new SSEServerTransport("/messages", res);
-      sseTransports.set(transport.sessionId, transport);
-      const result = await getNewServer(options, sharedAuthManager);
-      const mcpServer = result.mcpServer;
+    let transport: SSEServerTransport | undefined;
+    let mcpServer: McpServer | undefined;
+    let cleanedUp = false;
 
-      await mcpServer.connect(transport);
-
-      req.on('close', async () => {
+    // 在 getNewServer/connect 之前登记清理，初始化失败也不会漏掉 map 项与 server 实例
+    const cleanup = async () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (transport) sseTransports.delete(transport.sessionId);
+      if (mcpServer) {
         try {
-          logger.info('SSE connection connection closed, cleaning up...');
-          sseTransports.delete(transport.sessionId);
           await mcpServer.close();
         } catch (error) {
           logger.error('Error during SSE cleanup:', error);
         }
-      });
+      }
+    };
 
+    try {
+      // 响应头由 SSEServerTransport.start()（connect 时）写入，这里不能提前 writeHead
+      transport = new SSEServerTransport("/messages", res);
+      sseTransports.set(transport.sessionId, transport);
+      req.on('close', () => { void cleanup(); });
       req.on('error', (error) => {
         logger.error('SSE request error:', error);
       });
+
+      const result = await getNewServer(options, sharedAuthManager);
+      if (cleanedUp) {
+        await result.mcpServer.close();
+        return;
+      }
+      mcpServer = result.mcpServer;
+      await mcpServer.connect(transport);
     } catch (error) {
       logger.error('Error in SSE handler:', error);
+      await cleanup();
       if (!res.headersSent) {
         res.status(500).json({ error: 'Failed to establish SSE connection' });
       }
@@ -117,13 +131,21 @@ export const initSSEServer: InitTransportServerFunction = async (
 
   // 客户端消息投递（SSE 模式必需，之前缺失导致该模式无法调用工具）
   app.post('/messages', requireAuth, async (req, res) => {
-    const sessionId = req.query.sessionId;
-    const transport = typeof sessionId === 'string' ? sseTransports.get(sessionId) : undefined;
-    if (!transport) {
-      res.status(400).json({ error: 'Unknown or missing sessionId' });
-      return;
+    try {
+      const sessionId = req.query.sessionId;
+      const transport = typeof sessionId === 'string' ? sseTransports.get(sessionId) : undefined;
+      if (!transport) {
+        res.status(400).json({ error: 'Unknown or missing sessionId' });
+        return;
+      }
+      await transport.handlePostMessage(req, res, req.body);
+    } catch (error) {
+      // 会话已断开时 SDK 会抛错；不能让一个 rejected promise 触发进程级 unhandledRejection
+      logger.error('Error handling SSE message:', error);
+      if (!res.headersSent) {
+        res.status(410).json({ error: 'SSE session is closed' });
+      }
     }
-    await transport.handlePostMessage(req, res, req.body);
   });
 
   // 创建 HTTP 服务器

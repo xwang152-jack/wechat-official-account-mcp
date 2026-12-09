@@ -103,6 +103,23 @@ for (const tool of mcpTools) {
   }
 }
 assert(catalogGaps.length === 0, `以下动作未登记到 ACTION_CATALOG: ${catalogGaps.join(', ')}`);
+
+// 反向覆盖：目录里的每个动作都必须真的有实现，否则 search_actions 会给出一个必然失败的动作
+const implGaps = [];
+for (const spec of ACTION_CATALOG) {
+  const tool = mcpTools.find((t) => t.name === spec.tool);
+  if (!tool) {
+    implGaps.push(`${spec.id}（工具未注册）`);
+    continue;
+  }
+  const opts = tool.inputSchema?.action?._def?.values;
+  if (spec.action === null) {
+    if (Array.isArray(opts) || spec.id !== tool.name) implGaps.push(spec.id);
+  } else if (!Array.isArray(opts) || !opts.includes(spec.action)) {
+    implGaps.push(spec.id);
+  }
+}
+assert(implGaps.length === 0, `以下目录动作没有实现: ${implGaps.join(', ')}`);
 const byMode = { r: 0, w: 0, d: 0 };
 ACTION_CATALOG.forEach((s) => { byMode[s.mode]++; });
 console.log(`✅ 目录完整！共 ${ACTION_CATALOG.length} 个动作（只读 ${byMode.r} / 新增写 ${byMode.w} / 破坏性 ${byMode.d}）`);

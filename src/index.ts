@@ -15,3 +15,7 @@ export * from './mcp-tool/index.js';
 
 // 工具函数
 export * from './utils/logger.js';
+
+// 认证与 API 客户端（库调用方可直接构造）
+export * from './auth/auth-manager.js';
+export * from './wechat/api-client.js';

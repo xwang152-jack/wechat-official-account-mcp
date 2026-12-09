@@ -68,13 +68,20 @@ try {
   ac.abort();
   console.log('✓ /sse 正确 token → 事件流');
 
+  const msgNoToken = await fetch(`${BASE}/messages?sessionId=x`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+  });
+  assert.equal(msgNoToken.status, 401, '/messages 无 token 应为 401');
+
   const msg = await fetch(`${BASE}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
   });
   assert.equal(msg.status, 400, '/messages 缺少 sessionId 应为 400');
-  console.log('✓ /messages 鉴权与路由存在');
+  console.log('✓ /messages 无 token → 401；缺 sessionId → 400');
 
   console.log('\nSSE 传输检查全部通过。');
 } catch (err) {

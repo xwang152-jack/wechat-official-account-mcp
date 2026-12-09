@@ -76,6 +76,14 @@ try {
   assert.equal(noToken.status, 401, '无 token 的 /mcp 请求应被拒绝');
   console.log('✓ 无 token → 401');
 
+  const noTokenUpload = await fetch(`${BASE}/upload?filename=x.jpg&type=image`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/jpeg' },
+    body: Buffer.from([0xff, 0xd8, 0xff]),
+  });
+  assert.equal(noTokenUpload.status, 401, '/upload 无 token 应为 401');
+  console.log('✓ /upload 无 token → 401');
+
   const badToken = await post(rpc(1, 'initialize'), 'wrong-token');
   assert.equal(badToken.status, 401, '错误 token 的 /mcp 请求应被拒绝');
   console.log('✓ 错误 token → 401');

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { McpTool, McpToolAnnotations, WechatApiClient, WechatToolResult } from '../types.js';
-import { dispatchAction, searchActions, getActionSpec, ACTION_CATALOG } from '../registry.js';
+import { dispatchAction, searchActions, countActions, getActionSpec, ACTION_CATALOG } from '../registry.js';
 import { jsonResult, failureResult } from '../json-result.js';
 
 /**
@@ -16,24 +16,31 @@ export const searchActionsTool: McpTool = {
     '用于查找未单独建工具的长尾能力（菜单、二维码、短链、客服账号、账号配额、自动回复、商品卡片、认证配置等）。' +
     '本工具不修改任何数据，不调用微信接口。返回 JSON。',
   inputSchema: {
-    query: z.string().min(1).describe('检索关键词，支持中英文，多个关键词以空格分隔（AND 语义），例如「菜单」「统计 阅读」「comment」'),
+    query: z.string().min(1).refine((v) => v.trim().length > 0, '检索关键词不能为空')
+      .describe('检索关键词，支持中英文，多个关键词以空格分隔（AND 语义），例如「菜单」「统计 阅读」「comment」'),
     mode: z.enum(['r', 'w', 'd']).optional()
       .describe('按读写模式过滤：r=只读，w=新增写入，d=破坏性操作。省略则返回全部模式'),
     limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限，默认 20，最大 50'),
+    offset: z.number().int().min(0).default(0).describe('跳过前 N 条，用于分页；total 与 truncated 可判断是否还有下一页'),
   },
   handler: async (params: unknown): Promise<WechatToolResult> => {
-    const { query, mode, limit } = z.object({
-      query: z.string().min(1),
+    const { query, mode, limit, offset } = z.object({
+      query: z.string().min(1).refine((v) => v.trim().length > 0, '检索关键词不能为空'),
       mode: z.enum(['r', 'w', 'd']).optional(),
       limit: z.number().int().min(1).max(50).default(20),
+      offset: z.number().int().min(0).default(0),
     }).parse(params);
 
-    const found = searchActions(query, { mode, limit });
+    const matched = countActions(query, { mode });
+    const found = searchActions(query, { mode, limit, offset });
 
     return jsonResult({
       query,
       total: ACTION_CATALOG.length,
-      matched: found.length,
+      matched,
+      returned: found.length,
+      offset,
+      truncated: offset + found.length < matched,
       actions: found.map((s) => ({
         id: s.id,
         mode: s.mode,
@@ -42,7 +49,7 @@ export const searchActionsTool: McpTool = {
         execute_with: s.mode === 'r' ? 'execute_read_action' : 'execute_write_action',
       })),
       ...(found.length === 0
-        ? { hint: '无匹配。可改用更短的关键词，或省略关键词按 mode 过滤。' }
+        ? { hint: '无匹配。可改用更短的关键词，或按 mode 过滤；已有结果可用 offset 翻页。' }
         : {}),
     });
   },

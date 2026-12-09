@@ -50,7 +50,9 @@ export class WechatMcpTool {
     if (!this.initialized) {
       this.initialize();
     }
-    return PUBLIC_TOOLS;
+    return this.enabledTools.length > 0
+      ? PUBLIC_TOOLS.filter(t => this.enabledTools.includes(t.name))
+      : PUBLIC_TOOLS;
   }
 
   /**

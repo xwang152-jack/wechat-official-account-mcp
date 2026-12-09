@@ -86,7 +86,7 @@ const SPECS: Array<[string, string | null, ActionMode, string]> = [
   ['wechat_blacklist', 'unblock', 'd', '取消拉黑用户'],
 
   // ── 菜单与消息 ────────────────────────────────────────────
-  ['wechat_menu', 'create', 'w', '创建自定义菜单'],
+  ['wechat_menu', 'create', 'd', '创建自定义菜单（整份替换现有菜单）'],
   ['wechat_menu', 'get', 'r', '获取自定义菜单配置'],
   ['wechat_menu', 'get_selfmenu_info', 'r', '查询当前生效的菜单信息'],
   ['wechat_menu', 'delete', 'd', '删除自定义菜单'],
@@ -170,32 +170,45 @@ export function actionsOfTool(tool: string): ActionSpec[] {
 }
 
 /**
- * 按关键词检索动作。
+ * 按关键词排序动作（不截断）。
  * 匹配范围：动作 ID、所属工具名、说明文本。中英文均可（大小写不敏感）。
  */
-export function searchActions(query: string, opts: { mode?: ActionMode; limit?: number } = {}): ActionSpec[] {
-  const limit = opts.limit ?? 20;
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+function rankActions(query: string, mode?: ActionMode): ActionSpec[] {
+  const normalized = query.trim().toLowerCase();
+  const terms = normalized.split(/\s+/).filter(Boolean);
 
   return ACTION_CATALOG
-    .filter((s) => !opts.mode || s.mode === opts.mode)
+    .filter((s) => !mode || s.mode === mode)
     .map((s) => {
       const haystack = `${s.id} ${s.tool} ${s.summary}`.toLowerCase();
       // 全部关键词命中才算匹配（AND 语义），避免长尾噪声
       const hits = terms.filter((t) => haystack.includes(t)).length;
-      return { s, hits, exact: s.id.toLowerCase() === query.toLowerCase() ? 1 : 0 };
+      return { s, hits, exact: s.id.toLowerCase() === normalized ? 1 : 0 };
     })
     .filter((x) => x.hits === terms.length || x.exact)
     .sort((a, b) => b.exact - a.exact || b.hits - a.hits)
-    .slice(0, limit)
     .map((x) => x.s);
+}
+
+/** 匹配总数（截断前），供调用方判断是否还有下一页 */
+export function countActions(query: string, opts: { mode?: ActionMode } = {}): number {
+  return rankActions(query, opts.mode).length;
+}
+
+export function searchActions(
+  query: string,
+  opts: { mode?: ActionMode; limit?: number; offset?: number } = {}
+): ActionSpec[] {
+  const limit = opts.limit ?? 20;
+  const offset = opts.offset ?? 0;
+  return rankActions(query, opts.mode).slice(offset, offset + limit);
 }
 
 /**
  * 执行一个目录中的动作。
  *
  * 复用各工具既有的 handler：把 `{ action, ...params }` 交给所属工具，
- * 因此 108 个 action 的实现无需重写。
+ * 因此 101 个 action 的实现无需重写。
  *
  * @param expected 调用侧声明的预期模式，用于权限校验；
  *                 传入后若与目录登记不符直接拒绝，防止只读工具被借道执行写操作。

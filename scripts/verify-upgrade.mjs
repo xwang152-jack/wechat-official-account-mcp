@@ -239,6 +239,11 @@ function fakeClient(response = {}) {
   }).then(() => assert.fail('应当抛出错误'), (error) => error);
   assert.match(nonJson.message, /不是 JSON/);
 
+  const nonJsonGet = await handlers.fulfilled({
+    status: 200, data: '<html>gateway</html>', config: { method: 'get', url: '/cgi-bin/user/get' },
+  }).then(() => assert.fail('应当抛出错误'), (error) => error);
+  assert.match(nonJsonGet.message, /不是 JSON/, 'GET 返回 HTML 也必须报错，不能当成空结果');
+
   console.log('✓ 7. 上游失败文案');
 }
 
@@ -414,6 +419,36 @@ function fakeClient(response = {}) {
   assert.match(seen[1], /access_token=NEW/);
   assert.equal(res.data.ok, true);
   console.log('✓ 14. token 失效（40001）自动刷新并重试一次');
+}
+
+// ---------- 15. search_actions 分页与跨工具参数类型 ----------
+{
+  const { z } = await import('zod');
+  const { domainTools } = await import('../dist/src/mcp-tool/domains.js');
+  const { searchActionsTool } = await import('../dist/src/mcp-tool/tools/meta-tools.js');
+
+  const page1 = JSON.parse((await searchActionsTool.handler({ query: 'wechat', limit: 20 }, {})).content[0].text);
+  assert.equal(page1.returned, 20, '应返回 limit 条');
+  assert.equal(page1.matched, 101, 'matched 应为截断前的真实匹配数');
+  assert.equal(page1.truncated, true, '还有下一页时应标记 truncated');
+
+  const page2 = JSON.parse((await searchActionsTool.handler({ query: 'wechat', limit: 20, offset: 20 }, {})).content[0].text);
+  assert.equal(page2.offset, 20);
+  assert.notDeepEqual(page2.actions.map((a) => a.id), page1.actions.map((a) => a.id), 'offset 应换页');
+
+  await assert.rejects(
+    () => searchActionsTool.handler({ query: '   ' }, {}),
+    /不能为空/,
+    '空白关键词应拒绝，而不是返回随机 20 条'
+  );
+
+  // 同名参数在不同工具里类型不同：toUser 在模板消息是 string、群发是 string[]
+  const messagingWrite = domainTools.find((t) => t.name === 'wechat_messaging_write');
+  const parsed = z.object(messagingWrite.inputSchema).safeParse({
+    action: 'send_by_openid', toUser: ['a', 'b'],
+  });
+  assert.ok(parsed.success, `send_by_openid 应接受 openid 数组: ${parsed.error?.message}`);
+  console.log('✓ 15. search_actions 分页 / 合并 schema 类型 union');
 }
 
 console.log('\n全部检查通过。');

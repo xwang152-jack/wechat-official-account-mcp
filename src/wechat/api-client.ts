@@ -34,9 +34,10 @@ export class WechatApiClient {
     const TOKEN_ERRCODES = new Set([40001, 40014, 42001]);
     this.httpClient.interceptors.response.use(
       async (response) => {
-        // POST 的正常响应都是 JSON 对象；非 JSON（如网关拦截页）说明结果不可信
-        if (response.config?.method?.toLowerCase() === 'post' && typeof response.data === 'string') {
-          const endpoint = `${response.config.method.toUpperCase()} ${(response.config.url ?? '').split('?')[0]}`;
+        // 正常响应都是 JSON 对象；非 JSON（如网关拦截页）说明结果不可信。
+        // GET 也要检查：否则 200 HTML 会被当成「0 个粉丝」这类空结果返回。
+        if (typeof response.data === 'string') {
+          const endpoint = `${(response.config?.method ?? 'post').toUpperCase()} ${(response.config?.url ?? '').split('?')[0]}`;
           logger.error(`Wechat API returned non-JSON body: HTTP ${response.status} ${endpoint}`);
           throw new Error(
             `微信接口 ${endpoint} 返回 HTTP ${response.status} 但响应体不是 JSON，无法确认调用结果；` +
@@ -1085,7 +1086,12 @@ export class WechatApiClient {
     const text = Buffer.from(response.data as ArrayBuffer).toString('utf8');
 
     if (contentType.includes('json') || /^\s*\{/.test(text)) {
-      const parsed = JSON.parse(text);
+      let parsed: Record<string, any>;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error('Get material failed: POST /cgi-bin/material/get_material returned invalid JSON');
+      }
       if (parsed.errcode && parsed.errcode !== 0) {
         throw new Error(`Get material failed: ${parsed.errmsg} (${parsed.errcode})`);
       }
