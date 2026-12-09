@@ -65,7 +65,14 @@ export class WechatMcpTool {
       throw new Error(`Tool '${name}' is not enabled`);
     }
 
-    // 首先从mcpTools中查找
+    // 对外工具（域工具/元工具/统计）先查，避免库调用方拿到 "not found"
+    const publicTool = PUBLIC_TOOLS.find(t => t.name === name);
+    if (publicTool) {
+      logger.info(`Calling public MCP tool: ${name}`);
+      return publicTool.handler(args, this.apiClient);
+    }
+
+    // 实现层工具（registry 分发时使用）
     const mcpTool = mcpTools.find(t => t.name === name);
     if (mcpTool) {
       try {
