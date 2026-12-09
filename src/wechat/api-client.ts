@@ -1108,10 +1108,15 @@ export class WechatApiClient {
    * 旧实现误用 GET /cgi-bin/datacube/<name>，该路径不存在（实测 404）。
    */
   private async postDatacube(name: string, beginDate: string, endDate: string): Promise<any> {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    // 「昨日」按北京时间算：服务器常用 UTC，0:00–8:00 时本地日期还停在昨天
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
     if (endDate >= today) {
-      throw new Error(`datacube 接口的 endDate 最晚为昨日（收到 ${endDate}）`);
+      throw new Error(`datacube 接口的 endDate 最晚为昨日（北京时间 ${today}，收到 ${endDate}）`);
     }
 
     const response = await this.httpClient.post(`/datacube/${name}`, {

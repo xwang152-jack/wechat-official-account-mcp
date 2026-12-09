@@ -266,7 +266,15 @@ function fakeClient(response = {}) {
   assert.deepEqual(JSON.parse(seen[0].data), {
     begin_date: '2026-01-01', end_date: '2026-01-02',
   });
-  console.log('✓ 8. datacube 请求形态');
+
+  // 「昨日」必须按北京时间判断，不能跟随 host 本地时区
+  const shToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  await assert.rejects(
+    () => client.getBizSummary(shToday, shToday),
+    /最晚为昨日/,
+    '北京时间当天必须被拒绝'
+  );
+  console.log('✓ 8. datacube 请求形态（含北京时间昨日守卫）');
 }
 
 // ---------- 9. 发布删除与 publish_id 类型 ----------
@@ -449,6 +457,31 @@ function fakeClient(response = {}) {
   });
   assert.ok(parsed.success, `send_by_openid 应接受 openid 数组: ${parsed.error?.message}`);
   console.log('✓ 15. search_actions 分页 / 合并 schema 类型 union');
+}
+
+// ---------- 16. 微信文档字段限制与永久图文校验 ----------
+{
+  const { articleTitleSchema, articleContentSchema } = await import('../dist/src/utils/validation.js');
+  assert.equal(articleTitleSchema.safeParse('字'.repeat(32)).success, true);
+  assert.equal(articleTitleSchema.safeParse('字'.repeat(33)).success, false, '标题上限 32 字');
+  assert.equal(articleContentSchema.safeParse('a'.repeat(19999)).success, true);
+  assert.equal(articleContentSchema.safeParse('a'.repeat(20000)).success, false, '正文必须少于 2 万字符');
+
+  const { permanentMediaTool } = await import('../dist/src/mcp-tool/tools/permanent-media-tool.js');
+  await assert.rejects(
+    () => permanentMediaTool.handler({ action: 'add', type: 'news', articles: [{ title: 'T', content: 'C' }] }, {}),
+    /thumbMediaId/,
+    '永久图文缺封面应本地报错'
+  );
+  await assert.rejects(
+    () => permanentMediaTool.handler({
+      action: 'add', type: 'news',
+      articles: [{ articleType: 'newspic', title: 'T', content: 'C', imageInfo: { imageList: [{ imageMediaId: 'M' }] } }],
+    }, {}),
+    /newspic/,
+    '永久图文接口不接受 newspic'
+  );
+  console.log('✓ 16. 文档字段限制 / 永久图文 news 校验');
 }
 
 console.log('\n全部检查通过。');

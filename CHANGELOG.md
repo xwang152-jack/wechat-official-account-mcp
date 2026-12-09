@@ -13,6 +13,9 @@
 - GET 返回非 JSON（网关页）也按错误处理，不再被当成「0 个粉丝」；永久素材 JSON 解析失败带接口名
 - SSE 初始化失败与会话关闭路径补齐清理，`/messages` 不再因断连的 rejected promise 终止进程
 - 删除未消费的 `TOOL_ANNOTATIONS`；`build:prod` 补齐 CLI 可执行权限；目录覆盖测试改为双向校验
+- 草稿字段限制对齐官方文档：标题 32、作者 16、正文 <20000 字符且 <1M；图文最多 8 篇
+- 永久图文素材只接受 news 且强制 `thumbMediaId`，不再静默丢弃 newspic 字段
+- datacube「昨日」守卫改用北京时间，UTC 服务器凌晨不再误拒合法查询
 - token 被微信判定失效（40001/40014/42001）时自动刷新并重试一次；token 端点返回非 JSON/无效字段时直接报错，不再缓存 `undefined`
 - SSE 全进程共享 AuthManager，避免多连接互相顶掉 token；SSE CORS 改为按白名单逐请求回显
 - `/mcp` 改为先鉴权再解析 body；统一 JSON 错误出口，不再泄漏 Express HTML 堆栈

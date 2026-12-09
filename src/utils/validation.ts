@@ -137,7 +137,7 @@ export function isValidFileSize(size: number, type: 'image' | 'voice' | 'video' 
  */
 export const articleTitleSchema = z.string()
   .min(1, '标题不能为空')
-  .max(64, '标题不能超过64个字符')
+  .max(32, '标题不能超过32个字符')
   .transform(val => val.trim());
 
 /**
@@ -145,7 +145,8 @@ export const articleTitleSchema = z.string()
  */
 export const articleContentSchema = z.string()
   .min(1, '内容不能为空')
-  .max(200000, '内容不能超过200000字符') // 微信限制
+  .max(19999, '内容必须少于20000字符')
+  .refine(val => Buffer.byteLength(val, 'utf8') < 1024 * 1024, '内容必须小于1M')
   .transform(val => sanitizeHtmlContent(val));
 
 /**
@@ -210,7 +211,7 @@ export const productInfoSchema = z.object({
 export const draftArticleSchema = z.object({
   articleType: z.enum(['news', 'newspic']).optional(),
   title: articleTitleSchema,
-  author: z.string().max(32, '作者名不能超过32个字符').optional(),
+  author: z.string().max(16, '作者名不能超过16个字符').optional(),
   digest: z.string().max(120, '摘要不能超过120个字符').optional(),
   content: articleContentSchema,
   contentSourceUrl: urlSchema,

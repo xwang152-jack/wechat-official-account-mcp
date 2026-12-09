@@ -8,7 +8,7 @@ const draftToolSchema = z.object({
   action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count']),
   mediaId: mediaIdSchema.optional(),
   index: z.number().int().min(0).optional(),
-  articles: z.array(draftArticleSchema).optional(),
+  articles: z.array(draftArticleSchema).max(8, '图文消息最多8篇').optional(),
   offset: z.number().int().min(0).optional(),
   count: z.number().int().min(1).max(20).optional(),
 });
