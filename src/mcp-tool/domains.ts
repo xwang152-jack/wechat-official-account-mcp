@@ -55,7 +55,7 @@ const BASE_TOOL = new Map<string, McpTool>(mcpTools.map((t) => [t.name, t]));
  * 裸名会按目录顺序解析到第一个，导致另一个动作不可达（甚至删错对象）。
  * 重名动作一律用「前缀_动作」暴露，例如 draft_delete / publish_delete。
  */
-const TOOL_ALIAS: Record<string, string> = {
+export const TOOL_ALIAS: Record<string, string> = {
   wechat_draft: 'draft',
   wechat_publish: 'publish',
   wechat_permanent_media: 'permanent',
@@ -108,14 +108,17 @@ function makeDomainTool(domain: Domain, kind: 'read' | 'write'): McpTool | null 
   const actions = [...nameToSpec.keys()];
   const destructive = specs.some((s) => s.mode === 'd');
 
-  // 合并本域各原始工具的参数定义（排除 action，由本工具收窄提供）
+  // 合并本域各原始工具的参数定义（排除 action，由本工具收窄提供）。
+  // 合并后一律可选：同一参数在不同动作里必填性不同（如订阅 send 需要 scene，
+  // 模板 get_all_templates 不需要），保留任一来源的 required 会让其他动作被误判。
+  // 每个动作真正的必填项由所属工具的 zod schema 在 handler 内校验。
   const paramShapes: Record<string, z.ZodTypeAny> = {};
   for (const base of domain.bases) {
     const tool = BASE_TOOL.get(base);
     if (!tool) continue;
     for (const [k, v] of Object.entries(tool.inputSchema)) {
       if (k === 'action') continue;
-      if (!(k in paramShapes)) paramShapes[k] = v as z.ZodTypeAny;
+      if (!(k in paramShapes)) paramShapes[k] = (v as z.ZodTypeAny).optional();
     }
   }
 

@@ -8,14 +8,19 @@ import { WechatConfig, AccessTokenInfo, MediaInfo } from '../mcp-tool/types.js';
 import { logger } from '../utils/logger.js';
 
 function loadOrCreateSecretKey(dbPath: string): string {
-  if (process.env.WECHAT_MCP_SECRET_KEY) {
-    return process.env.WECHAT_MCP_SECRET_KEY;
+  if (process.env.WECHAT_MCP_SECRET_KEY !== undefined) {
+    const envKey = process.env.WECHAT_MCP_SECRET_KEY.trim();
+    // 空 key 会让 encryptValue 静默退化成明文，宁可启动失败
+    if (!envKey) throw new Error('WECHAT_MCP_SECRET_KEY is set but empty');
+    return envKey;
   }
 
   const keyPath = process.env.WECHAT_MCP_SECRET_KEY_FILE || path.join(path.dirname(dbPath), '.secret-key');
 
   if (existsSync(keyPath)) {
-    return readFileSync(keyPath, 'utf8').trim();
+    const fileKey = readFileSync(keyPath, 'utf8').trim();
+    if (!fileKey) throw new Error(`Encryption key file is empty: ${keyPath}`);
+    return fileKey;
   }
 
   const dataDir = path.dirname(keyPath);
@@ -70,6 +75,13 @@ export class StorageManager {
           logger.error('Failed to open database:', err);
           reject(err);
           return;
+        }
+
+        // 库里有加密后的凭据，限制为仅属主可读写（新建文件受 umask 影响可能是 0644）
+        try {
+          chmodSync(this.dbPath, 0o600);
+        } catch {
+          logger.warn('Failed to set restricted permissions on database file');
         }
 
         this.createTables()

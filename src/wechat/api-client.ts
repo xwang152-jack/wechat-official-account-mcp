@@ -31,8 +31,9 @@ export class WechatApiClient {
     // 响应拦截器：微信的业务错误是 HTTP 200 + errcode，由各方法自行抛出。
     // 非 2xx / 无响应说明请求没走完，改写 message 讲清结果，避免 axios 的
     // "Request failed with status code 501" 被误读成本服务没有实现该动作。
+    const TOKEN_ERRCODES = new Set([40001, 40014, 42001]);
     this.httpClient.interceptors.response.use(
-      (response) => {
+      async (response) => {
         // POST 的正常响应都是 JSON 对象；非 JSON（如网关拦截页）说明结果不可信
         if (response.config?.method?.toLowerCase() === 'post' && typeof response.data === 'string') {
           const endpoint = `${response.config.method.toUpperCase()} ${(response.config.url ?? '').split('?')[0]}`;
@@ -41,6 +42,24 @@ export class WechatApiClient {
             `微信接口 ${endpoint} 返回 HTTP ${response.status} 但响应体不是 JSON，无法确认调用结果；` +
             '请先用读取接口核对是否已生效，不要直接重试。'
           );
+        }
+
+        // token 可能被其他进程/工具提前顶掉，过期前就失效：刷新后重试一次。
+        // 这些 errcode 表示网关在校验凭据阶段就拒绝了请求，重试不会重复执行业务。
+        const data = response.data as { errcode?: number } | null;
+        const errcode = data && typeof data === 'object' ? data.errcode : undefined;
+        const config = response.config as typeof response.config & { _tokenRetried?: boolean };
+        if (errcode !== undefined && TOKEN_ERRCODES.has(errcode) && !config._tokenRetried) {
+          config._tokenRetried = true;
+          logger.warn(`Wechat API token rejected (errcode ${errcode}), refreshing and retrying once`);
+          const usedToken = /[?&]access_token=([^&]*)/.exec(config.url ?? '')?.[1];
+          await this.authManager.refreshAccessTokenOnce(usedToken);
+          // 去掉旧 token，让请求拦截器注入新的
+          config.url = (config.url ?? '')
+            .replace(/([?&])access_token=[^&]*/, '$1')
+            .replace(/[?&]$/, '')
+            .replace(/\?&/, '?');
+          return this.httpClient.request(config);
         }
         return response;
       },

@@ -72,8 +72,9 @@ wechat_content_write { "action": "submit", "mediaId": "..." } # 提交发布
 | `WECHAT_MCP_SECRET_KEY` | 敏感字段加密密钥；未设置时自动生成本地密钥 |
 | `WECHAT_MCP_SECRET_KEY_FILE` | 本地密钥文件路径，默认 `./data/.secret-key` |
 | `DB_PATH` | 数据库路径，默认 `./data/wechat-mcp.db` |
-| `MCP_HTTP_TOKEN` | HTTP 模式下的 Bearer 鉴权令牌 |
-| `CORS_ORIGIN` | HTTP 模式下的来源白名单（逗号分隔） |
+| `MCP_HTTP_TOKEN` | HTTP/SSE 模式下的 Bearer 鉴权令牌 |
+| `MCP_HTTP_ALLOW_ANONYMOUS` | 设为 `1` 时允许未设 token 的 http/sse 监听非回环地址（默认拒绝，仅监听 127.0.0.1） |
+| `CORS_ORIGIN` | HTTP/SSE 模式下的来源白名单（逗号分隔） |
 | `DEBUG` | 开启调试日志 |
 
 AppID / AppSecret 获取：微信公众平台 → 开发 → 基本配置。
@@ -96,7 +97,7 @@ npx wechat-official-account-mcp mcp -m http -p 3000
 > ⚠️ **微信 IP 白名单**：公众号 API 要求调用方 IP 在账号后台白名单内，否则报 `40164 invalid ip`。
 > 部署到服务器后，需把该服务器出口 IP 加入「公众号后台 → 开发 → 基本配置 → IP 白名单」。
 
-`--mode sse` 保留但已废弃（该传输无鉴权且被 MCP 规范取代），建议改用 `http`。
+`--mode sse` 保留但已废弃（被 MCP 规范取代），鉴权与 CORS 行为同 `http`，建议改用 `http`。
 
 也可以直接用 Docker：`docker compose up -d`（见 `docker-compose.yml`）。
 systemd + nginx 常驻部署的配置与运维步骤与环境强相关，不入库，保存在本地 `deploy/`。
@@ -120,7 +121,8 @@ npm run build                                     # 构建到 dist/
 ## 安全
 
 - **凭据加密**：`app_secret` / `access_token` / `encoding_aes_key` 默认 AES 加密落库（`enc:` 前缀）；日志对敏感字段脱敏
-- **HTTP 鉴权**：`--mode http` 下设置 `MCP_HTTP_TOKEN` 后所有 `/mcp` 请求需带 `Authorization: Bearer`，未设置时启动即告警
+- **HTTP 鉴权**：`--mode http` 下设置 `MCP_HTTP_TOKEN` 后所有 `/mcp` 请求需带 `Authorization: Bearer`；未设置时只监听 `127.0.0.1`，需显式 `MCP_HTTP_ALLOW_ANONYMOUS=1` 才能无鉴权对外
+- **本地文件读取**：`filePath` 上传只接受真实存在的普通文件，拒绝 `..`、隐藏文件/目录（`.env`、`.ssh`、`.secret-key`）与系统目录，符号链接按真实路径判断
 - **CORS**：仅接受 `CORS_ORIGIN` 白名单内的来源，不使用通配符
 - **输入校验**：全部工具经 Zod schema 运行时校验，HTML 内容经 `sanitizeHtmlContent()` 清理
 - **凭据不外泄**：`wechat_auth` 的返回只含 `appId` 与布尔标记，不返回任何密钥或令牌

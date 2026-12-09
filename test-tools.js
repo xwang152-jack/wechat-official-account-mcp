@@ -2,7 +2,7 @@
 import { mcpTools } from './dist/src/mcp-tool/tools/index.js';
 import { PUBLIC_TOOLS, PUBLIC_ANNOTATIONS } from './dist/src/mcp-tool/public-tools.js';
 import { ACTION_CATALOG } from './dist/src/mcp-tool/registry.js';
-import { domainTools } from './dist/src/mcp-tool/domains.js';
+import { domainTools, DOMAINS, domainToolName, TOOL_ALIAS } from './dist/src/mcp-tool/domains.js';
 import { logger, LogLevel } from './dist/src/utils/logger.js';
 
 function assert(condition, message) {
@@ -49,18 +49,39 @@ const destructive = Object.values(PUBLIC_ANNOTATIONS).filter((a) => a.destructiv
 console.log(`✅ 注解完整！只读 ${readOnly} / 破坏性 ${destructive} / 其余 ${names.length - readOnly - destructive}`);
 
 // ---- 读写分离：只读工具的 action 必须全部是只读动作 ----
+// 复刻 domains.ts 的暴露名规则（重名动作带前缀），否则限定名动作会被静默跳过。
+function exposedSpecs(domain, kind) {
+  const specs = ACTION_CATALOG.filter(
+    (s) => domain.bases.includes(s.tool) && (kind === 'read' ? s.mode === 'r' : s.mode !== 'r')
+  );
+  const counts = new Map();
+  for (const s of specs) {
+    if (s.action) counts.set(s.action, (counts.get(s.action) ?? 0) + 1);
+  }
+  const map = new Map();
+  for (const s of specs) {
+    if (!s.action) continue;
+    const short = TOOL_ALIAS[s.tool] ?? s.tool.replace(/^wechat_/, '');
+    map.set(counts.get(s.action) > 1 ? `${short}_${s.action}` : s.action, s);
+  }
+  return map;
+}
+
 for (const tool of PUBLIC_TOOLS) {
   const opts = tool.inputSchema?.action?._def?.values;
   const actions = Array.isArray(opts) ? opts : null;
   if (!actions) continue;
 
-  const modes = actions.map((a) => {
-    const spec = ACTION_CATALOG.find((s) => s.action === a && names.includes(tool.name) && s.tool);
-    return spec?.mode;
-  });
+  const kind = tool.name.endsWith('_read') ? 'read' : tool.name.endsWith('_write') ? 'write' : null;
+  const domain = kind && DOMAINS.find((d) => domainToolName(d.key, kind) === tool.name);
+  if (!domain) continue; // statistics / 元工具没有域 action
+
+  const specByName = exposedSpecs(domain, kind);
+  const unresolved = actions.filter((a) => !specByName.has(a));
+  assert(unresolved.length === 0, `域工具 ${tool.name} 有 action 无法解析: ${unresolved.join(', ')}`);
 
   if (PUBLIC_ANNOTATIONS[tool.name].readOnlyHint) {
-    const nonRead = actions.filter((a, i) => modes[i] !== undefined && modes[i] !== 'r');
+    const nonRead = actions.filter((a) => specByName.get(a).mode !== 'r');
     assert(nonRead.length === 0, `只读工具 ${tool.name} 含非只读 action: ${nonRead.join(', ')}`);
   }
 }

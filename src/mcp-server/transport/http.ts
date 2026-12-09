@@ -21,31 +21,18 @@ export const initHttpServer: InitTransportServerFunction = async (
   getNewServer,
   options,
 ) => {
-  const { port = '3000', host = '0.0.0.0' } = options;
+  const { port = '3000', host: requestedHost = '0.0.0.0' } = options;
   const httpToken = process.env.MCP_HTTP_TOKEN;
+  // 未设 token 时默认只监听回环，避免漏配一个环境变量就把持凭据的服务暴露到局域网/公网。
+  // 确实要无鉴权对外提供时显式设置 MCP_HTTP_ALLOW_ANONYMOUS=1。
+  const allowAnonymous = process.env.MCP_HTTP_ALLOW_ANONYMOUS === '1';
+  const host = !httpToken && !allowAnonymous ? '127.0.0.1' : requestedHost;
 
   // 凭据层全进程共享：SQLite 连接与 token 刷新锁只建一次，
   // 否则并发请求各取一次 token 会互相失效（40001），中断时还会关掉别人在用的库。
   const sharedAuthManager = await createAuthManager(options.appId, options.appSecret);
 
   const app = express();
-  // 微信图文正文可能较大，放宽请求体上限
-  app.use(express.json({ limit: '4mb' }));
-
-  // body-parser 的错误在鉴权前触发；默认处理会回 HTML 堆栈（含服务器路径），这里改成 JSON-RPC
-  app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const type = err?.type;
-    if (type === 'entity.parse.failed' || type === 'entity.too.large') {
-      const tooLarge = type === 'entity.too.large';
-      res.status(tooLarge ? 413 : 400).json({
-        jsonrpc: '2.0',
-        error: { code: tooLarge ? -32000 : -32700, message: tooLarge ? 'Request body too large' : 'Parse error' },
-        id: null,
-      });
-      return;
-    }
-    next(err);
-  });
 
   // ---- CORS ----
   // 生产环境必须显式配置 CORS_ORIGIN（逗号分隔白名单）；未配置时仅允许同源访问，
@@ -75,8 +62,10 @@ export const initHttpServer: InitTransportServerFunction = async (
   // 本服务持有公众号凭据，暴露到公网时**应当**设置该变量。
   if (!httpToken) {
     logger.warn(
-      'MCP_HTTP_TOKEN is not set — the HTTP endpoint is unauthenticated. ' +
-      'Set it before exposing this server beyond localhost.',
+      allowAnonymous
+        ? 'MCP_HTTP_TOKEN is not set — the HTTP endpoint is unauthenticated (MCP_HTTP_ALLOW_ANONYMOUS=1).'
+        : `MCP_HTTP_TOKEN is not set — binding to ${host} only. ` +
+          'Set MCP_HTTP_TOKEN before exposing this server beyond localhost.',
     );
   }
 
@@ -186,7 +175,9 @@ export const initHttpServer: InitTransportServerFunction = async (
   });
 
   // ---- MCP 端点 ----
-  app.post('/mcp', requireAuth, async (req, res) => {
+  // 解析放在鉴权之后：未授权请求不应触发 4MB body 解析。
+  // 微信图文正文可能较大，放宽请求体上限。
+  app.post('/mcp', requireAuth, express.json({ limit: '4mb' }), async (req, res) => {
     try {
       const { mcpServer } = await getNewServer(options, sharedAuthManager);
 
@@ -222,6 +213,30 @@ export const initHttpServer: InitTransportServerFunction = async (
   };
   app.get('/mcp', requireAuth, methodNotAllowed);
   app.delete('/mcp', requireAuth, methodNotAllowed);
+
+  // 统一错误出口：body-parser 错误（含 /upload 的 raw 解析）和未捕获异常都回 JSON，
+  // 避免 Express 默认处理器输出含绝对路径的 HTML 堆栈。
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    void _next; // Express 通过四参数签名识别错误处理中间件
+    const type = err?.type;
+    if (type === 'entity.parse.failed' || type === 'entity.too.large' || type === 'charset.unsupported') {
+      const tooLarge = type === 'entity.too.large';
+      res.status(tooLarge ? 413 : 400).json({
+        jsonrpc: '2.0',
+        error: { code: tooLarge ? -32000 : -32700, message: tooLarge ? 'Request body too large' : 'Parse error' },
+        id: null,
+      });
+      return;
+    }
+    logger.error('Unhandled HTTP error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        jsonrpc: '2.0',
+        error: { code: -32603, message: 'Internal server error' },
+        id: null,
+      });
+    }
+  });
 
   // ---- 启动 ----
   const server = app.listen(Number(port), host, () => {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import path from 'path';
+import { realpathSync, statSync } from 'fs';
 
 /**
  * 文件类型白名单
@@ -39,10 +40,11 @@ const URL_REGEX = /^https?:\/\/(www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9(
  * （如 "options=bar" 被改成 "optibar"），而微信编辑器本身会去除 JS。
  */
 const DANGEROUS_HTML_PATTERNS = [
-  /<script[^>]*>.*?<\/script>/gis,
-  /<iframe[^>]*>.*?<\/iframe>/gis,
-  /<embed[^>]*>/gi,
-  /<object[^>]*>.*?<\/object>/gis,
+  // 闭合标签允许 </script > 这类写法；未闭合时按 HTML 解析语义吞到结尾
+  /<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi,
+  /<iframe\b[^>]*>[\s\S]*?(?:<\/iframe\s*>|$)/gi,
+  /<embed\b[^>]*>/gi,
+  /<object\b[^>]*>[\s\S]*?(?:<\/object\s*>|$)/gi,
 ];
 
 /**
@@ -60,21 +62,47 @@ export function sanitizeHtmlContent(content: string): string {
 }
 
 /**
- * 校验文件路径安全性，防止路径遍历攻击
+ * 校验并规范化本地文件路径，只允许真实存在的普通文件。
+ *
+ * 拒绝 .. 段、隐藏文件/目录（.env、.ssh、data/.secret-key 等凭据）和系统目录；
+ * 先用 realpath 解析再判断，符号链接无法绕过。
+ * shortcut: 仍允许读取任意非隐藏媒体文件，包括 data/wechat-mcp.db；
+ *           若要把本地文件访问限制在某个目录，改为按配置的根目录做前缀校验。
  */
 export function validateFilePath(filePath: string): string {
-  const resolved = path.resolve(filePath);
-
-  // 拒绝包含 .. 的路径（在 resolve 之后检查，因为 resolve 会消除 ..）
-  const normalized = path.normalize(filePath);
-  if (normalized.includes('..')) {
+  if (filePath.split(/[\\/]+/).includes('..')) {
     throw new Error('文件路径不允许包含父目录引用 (..)');
   }
 
-  // 拒绝绝对路径指向系统关键目录
-  const systemDirs = ['/etc', '/proc', '/sys', '/dev', '/boot', '/root', '/private/etc'];
-  if (systemDirs.some(dir => resolved.startsWith(dir))) {
+  let resolved: string;
+  try {
+    resolved = realpathSync(path.resolve(filePath));
+  } catch {
+    throw new Error(`文件不存在或无法访问: ${filePath}`);
+  }
+
+  // 任一隐藏段都拒绝，覆盖 ~/.ssh、~/.aws、项目 .env 与 data/.secret-key
+  if (resolved.split(path.sep).some(part => part.startsWith('.'))) {
+    throw new Error('不允许访问隐藏文件或隐藏目录');
+  }
+
+  // /var 在 macOS 上 realpath 为 /private/var，两个前缀都登记
+  const systemDirs = [
+    '/etc', '/proc', '/sys', '/dev', '/boot', '/root', '/private/etc',
+    '/var/run/secrets', '/private/var/run/secrets',
+  ];
+  if (systemDirs.some(dir => resolved === dir || resolved.startsWith(`${dir}${path.sep}`))) {
     throw new Error('不允许访问系统目录');
+  }
+
+  let isFile = false;
+  try {
+    isFile = statSync(resolved).isFile();
+  } catch {
+    throw new Error(`文件不存在或无法访问: ${filePath}`);
+  }
+  if (!isFile) {
+    throw new Error('路径必须指向普通文件');
   }
 
   return resolved;

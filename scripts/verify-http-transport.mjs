@@ -42,6 +42,10 @@ let serverLog = '';
 proc.stdout.on('data', (d) => { serverLog += d; });
 proc.stderr.on('data', (d) => { serverLog += d; });
 
+let anonLog = '';
+let anonProc;
+let anonDbPath;
+
 const post = (body, token) => fetch(`${BASE}/mcp`, {
   method: 'POST',
   headers: {
@@ -89,10 +93,64 @@ try {
   assert.equal(getResp.status, 405, '无状态模式下 GET /mcp 应为 405');
   console.log('✓ GET /mcp → 405（无状态模式）');
 
+  // body-parser 错误必须回 JSON，不能落到 Express 默认的 HTML 堆栈页
+  const big = Buffer.alloc(11 * 1024 * 1024, 1);
+  const bigResp = await fetch(`${BASE}/upload?filename=x.jpg&type=image`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'image/jpeg' },
+    body: big,
+  });
+  assert.equal(bigResp.status, 413, '/upload 超过 10MB 应为 413');
+  assert.equal((await bigResp.json()).error.code, -32000, '413 响应体应为 JSON');
+  console.log('✓ /upload 超过 10MB → JSON 413');
+
+  const badCharset = await fetch(`${BASE}/mcp`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json; charset=foo' },
+    body: '{}',
+  });
+  assert.equal(badCharset.status, 400, '不支持的 charset 应为 400');
+  assert.match(await badCharset.text(), /Parse error/, '400 响应体应为 JSON-RPC 错误');
+  console.log('✓ 不支持 charset → JSON 400');
+
   // 凭据层必须全进程共享：每请求新建会让并发 token 刷新互相失效
   const authInitCount = (serverLog.match(/AuthManager initialized/g) || []).length;
   assert.equal(authInitCount, 1, `AuthManager 应只初始化一次（实际 ${authInitCount} 次）`);
   console.log('✓ AuthManager 全进程只初始化一次');
+
+  // 未设置 MCP_HTTP_TOKEN 时必须只监听回环，避免漏配环境变量就把服务暴露到局域网/公网
+  const PORT2 = 3999;
+  const dbPath2 = path.join(os.tmpdir(), `wechat-mcp-verify-anon-${process.pid}.db`);
+  const anon = spawn('node', [path.join(root, 'dist/src/cli.js'), 'mcp',
+    '-a', 'wx1234567890abcdef',
+    '-s', '0123456789abcdef0123456789abcdef',
+    '-m', 'http', '-p', String(PORT2), '--host', '0.0.0.0',
+  ], {
+    env: {
+      ...process.env,
+      MCP_HTTP_TOKEN: '',
+      DB_PATH: dbPath2,
+      WECHAT_MCP_SECRET_KEY: 'verify-only-key',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  anonLog = '';
+  anon.stdout.on('data', (d) => { anonLog += d; });
+  anon.stderr.on('data', (d) => { anonLog += d; });
+  anonProc = anon;
+  anonDbPath = dbPath2;
+
+  let anonReady = false;
+  for (let i = 0; i < 40; i++) {
+    try {
+      const h = await fetch(`http://127.0.0.1:${PORT2}/healthz`);
+      if (h.ok) { anonReady = true; break; }
+    } catch { /* 尚未就绪 */ }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  assert.ok(anonReady, '无 token 的服务应仍可在回环上访问');
+  assert.match(anonLog, /binding to 127\.0\.0\.1 only/, '无 token 且 --host 0.0.0.0 时应改为只监听回环');
+  console.log('✓ 无 MCP_HTTP_TOKEN → 强制只监听 127.0.0.1');
 
   console.log('\nHTTP 传输检查全部通过。');
 } catch (err) {
@@ -101,4 +159,6 @@ try {
 } finally {
   proc.kill();
   fs.rmSync(dbPath, { force: true });
+  anonProc?.kill();
+  if (anonDbPath) fs.rmSync(anonDbPath, { force: true });
 }

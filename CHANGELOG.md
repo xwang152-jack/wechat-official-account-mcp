@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### 全面评审修复（安全 / 正确性 / 协议）
+
+- 未设 `MCP_HTTP_TOKEN` 时 http/sse 强制只监听 `127.0.0.1`；无鉴权对外需显式 `MCP_HTTP_ALLOW_ANONYMOUS=1`
+- `filePath` 上传改为按 `realpath` 校验，拒绝 `..`、隐藏文件/目录与系统目录，符号链接无法绕过
+- `wechat_account.get_rid_info` 返回前对 `access_token` 脱敏（URL 与 JSON body）
+- 域工具合并参数一律可选，修复 `wechat_messaging_read` 被无关必填参数 `scene` 卡死
+- token 被微信判定失效（40001/40014/42001）时自动刷新并重试一次；token 端点返回非 JSON/无效字段时直接报错，不再缓存 `undefined`
+- SSE 全进程共享 AuthManager，避免多连接互相顶掉 token；SSE CORS 改为按白名单逐请求回显
+- `/mcp` 改为先鉴权再解析 body；统一 JSON 错误出口，不再泄漏 Express HTML 堆栈
+- 库入口 `dist/src/index.js` 可正常 import；不再因导入而执行 CLI
+- 空加密密钥改为启动失败而非静默明文；数据库文件权限收紧为 `0600`
+- 读写分离测试补齐限定名动作，不再静默跳过
+
 ## v2.3.0 (2026-11-28)
 
 ### 接口契约全面对齐微信官方文档

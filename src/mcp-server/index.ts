@@ -1,2 +1,2 @@
-export * from './transport';
-export * from './shared';
+export * from './transport/index.js';
+export * from './shared/index.js';

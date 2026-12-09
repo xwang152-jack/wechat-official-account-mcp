@@ -75,7 +75,7 @@ npm run pack:dry
 - `shared/types.ts` - Server configuration types (`McpServerOptions`)
 - `transport/stdio.ts` - stdio transport for local MCP clients (default for Claude Desktop)
 - `transport/http.ts` - **Streamable HTTP** transport (recommended for remote). Stateless: a fresh server+transport per request, sharing one AuthManager/SQLite credential layer for the process lifetime. Bearer auth via `MCP_HTTP_TOKEN`; origin allowlist via `CORS_ORIGIN`. Endpoints: `POST /mcp`, `GET /healthz`, `POST /upload` (bearer auth, raw body, 10mb limit, query `filename` + `type`).
-- `transport/sse.ts` - SSE transport, **deprecated by the MCP spec**. Retained for compatibility; `/sse` and `/messages` require the same Bearer token when `MCP_HTTP_TOKEN` is set (warns if unset); `--mode sse` logs a warning.
+- `transport/sse.ts` - SSE transport, **deprecated by the MCP spec**. Retained for compatibility; `/sse` and `/messages` require the same Bearer token when `MCP_HTTP_TOKEN` is set and otherwise bind to `127.0.0.1`; shares one AuthManager across connections; `--mode sse` logs a warning.
 
 Deployment is **single-tenant self-hosted by design**. Multi-tenant hosting was evaluated and rejected: Claude connectors don't support user-pasted static credentials (`static_bearer` is unsupported), and WeChat requires the caller's IP to be whitelisted on each account (`40164 invalid ip`).
 
@@ -194,7 +194,8 @@ Rules when changing this:
 ## Environment Variables
 
 - `LOG_LEVEL` - `TRACE` | `DEBUG` | `INFO` | `WARN` | `ERROR` | `SILENT` (default `INFO`)
-- `MCP_HTTP_TOKEN` - Bearer token required by the HTTP transport
+- `MCP_HTTP_TOKEN` - Bearer token required by the HTTP transport. If unset, http/sse bind to `127.0.0.1` only
+- `MCP_HTTP_ALLOW_ANONYMOUS` - `1` opts out of the loopback fallback, allowing unauthenticated http/sse on any bind address
 - `CORS_ORIGIN` - Comma-separated CORS whitelist for the HTTP and SSE transports (e.g., `https://domain1.com,https://domain2.com`)
 - `WECHAT_MCP_SECRET_KEY` - AES encryption key override (otherwise `data/.secret-key` is auto-generated)
 - `WECHAT_MCP_SECRET_KEY_FILE` - Path to a file containing the encryption key
