@@ -17,8 +17,8 @@ const NEW_ACTIONS = [
 ] as const;
 
 /**
- * 旧「图文」统计接口
- * 官方已在文档中标注「本接口已停止维护」，保留仅为兼容存量调用
+ * 旧「图文」统计接口（前四个官方已标注停止维护）
+ * 以及消息/接口统计（仍在维护，仅不属于「发表内容」系列）
  */
 const LEGACY_ACTIONS = [
   'get_article_summary',
@@ -34,6 +34,15 @@ const STATISTICS_ACTIONS = [...NEW_ACTIONS, ...LEGACY_ACTIONS] as const;
 
 // 无需日期参数的操作
 const NO_DATE_ACTIONS: readonly string[] = [];
+
+// 「发表内容」系列数据起始日；更早日期微信返回空 list，需本地拦截避免误读为 0
+const ARTICLE_STATS_START = '2025-11-01';
+const ARTICLE_STATS_ACTIONS: readonly string[] = [
+  'get_article_read',
+  'get_article_share',
+  'get_biz_summary',
+  'get_article_total_detail',
+];
 
 // 「发表内容」接口限制：日期跨度仅 1 天
 const SINGLE_DAY_ACTIONS: readonly string[] = [
@@ -91,8 +100,8 @@ export const statisticsMcpTool: McpTool = {
     action: z.enum(STATISTICS_ACTIONS).describe(
       '操作类型。发表内容系列：get_article_read(每日阅读), get_article_share(每日分享), ' +
       'get_biz_summary(概况总数据,最多30天), get_article_total_detail(发表详细数据)。' +
-      '旧图文系列（官方已标注停止维护）：get_article_summary, get_article_total, get_user_read, ' +
-      'get_user_share, get_upstream_message, get_interface_summary, get_interface_summary_hour'
+      '旧图文系列（官方已标注停止维护）：get_article_summary, get_article_total, get_user_read, get_user_share。' +
+      '消息/接口统计：get_upstream_message, get_interface_summary, get_interface_summary_hour'
     ),
     beginDate: dateSchema.optional().describe('起始日期 YYYY-MM-DD'),
     endDate: dateSchema.optional().describe('结束日期 YYYY-MM-DD（最大值为昨日）'),
@@ -103,6 +112,11 @@ export const statisticsMcpTool: McpTool = {
 
     if (!NO_DATE_ACTIONS.includes(action)) {
       assertDateRange(action, validated.beginDate, validated.endDate);
+    }
+
+    // 发表内容数据自 2025-11-01 起才有；更早的日期微信返回空，容易被误读成「没有阅读」
+    if (ARTICLE_STATS_ACTIONS.includes(action) && validated.beginDate! < ARTICLE_STATS_START) {
+      throw new Error(`发表内容数据自 ${ARTICLE_STATS_START} 起才有，beginDate 不能早于该日期`);
     }
 
     switch (action) {

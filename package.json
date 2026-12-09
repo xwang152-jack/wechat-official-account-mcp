@@ -36,7 +36,7 @@
   },
   "scripts": {
     "build": "npm run clean && tsc",
-    "build:prod": "npm run clean && tsc --project tsconfig.prod.json",
+    "build:prod": "npm run clean && tsc --project tsconfig.prod.json && chmod +x dist/src/cli.js",
     "dev": "tsx src/cli.ts",
     "prepublishOnly": "npm run build:prod",
     "lint": "eslint .",

@@ -151,6 +151,7 @@ function clientReturning(payload) {
 
   const { mediaUploadTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/media-upload-tool.js'));
   const got = await mediaUploadTool.handler({ action: 'get', mediaId: 'M' }, {});
+  assert.equal(got.isError, true, '不支持的下载必须标记为失败，不能看起来像成功');
   assert.equal(JSON.parse(got.content[0].text).supported, false, '临时素材下载应如实返回 supported:false');
 
   // 永久素材：JSON 类型正常解析，图片/语音等二进制返回 binary 标记

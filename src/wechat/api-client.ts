@@ -31,16 +31,54 @@ export class WechatApiClient {
     // 响应拦截器：微信的业务错误是 HTTP 200 + errcode，由各方法自行抛出。
     // 非 2xx / 无响应说明请求没走完，改写 message 讲清结果，避免 axios 的
     // "Request failed with status code 501" 被误读成本服务没有实现该动作。
+    const TOKEN_ERRCODES = new Set([40001, 40014, 42001]);
     this.httpClient.interceptors.response.use(
-      (response) => {
-        // POST 的正常响应都是 JSON 对象；非 JSON（如网关拦截页）说明结果不可信
-        if (response.config?.method?.toLowerCase() === 'post' && typeof response.data === 'string') {
-          const endpoint = `${response.config.method.toUpperCase()} ${(response.config.url ?? '').split('?')[0]}`;
+      async (response) => {
+        // 正常响应都是 JSON 对象；非 JSON（如网关拦截页）说明结果不可信。
+        // GET 也要检查：否则 200 HTML 会被当成「0 个粉丝」这类空结果返回。
+        if (typeof response.data === 'string') {
+          const endpoint = `${(response.config?.method ?? 'post').toUpperCase()} ${(response.config?.url ?? '').split('?')[0]}`;
           logger.error(`Wechat API returned non-JSON body: HTTP ${response.status} ${endpoint}`);
           throw new Error(
             `微信接口 ${endpoint} 返回 HTTP ${response.status} 但响应体不是 JSON，无法确认调用结果；` +
             '请先用读取接口核对是否已生效，不要直接重试。'
           );
+        }
+
+        // token 可能被其他进程/工具提前顶掉，过期前就失效：刷新后重试一次。
+        // 这些 errcode 表示网关在校验凭据阶段就拒绝了请求，重试不会重复执行业务。
+        let errcode: number | undefined;
+        const data = response.data;
+        if (Buffer.isBuffer(data)) {
+          // arraybuffer 响应（如 get_material）里错误同样是 JSON 文本
+          const text = data.toString('utf8');
+          if (/^\s*\{/.test(text)) {
+            try {
+              errcode = JSON.parse(text)?.errcode;
+            } catch {
+              // 二进制素材，不是错误响应
+            }
+          }
+        } else if (data && typeof data === 'object' && !(data instanceof ArrayBuffer)) {
+          errcode = (data as { errcode?: number }).errcode;
+        }
+
+        const config = response.config as typeof response.config & { _tokenRetried?: boolean };
+        if (errcode !== undefined && TOKEN_ERRCODES.has(errcode) && !config._tokenRetried) {
+          config._tokenRetried = true;
+          logger.warn(`Wechat API token rejected (errcode ${errcode}), refreshing and retrying once`);
+          const usedToken = /[?&]access_token=([^&]*)/.exec(config.url ?? '')?.[1];
+          await this.authManager.refreshAccessTokenOnce(usedToken);
+          // form-data 是单次可读流，重放只会发出空 body；刷新缓存后由调用方决定是否重试
+          if (config.data instanceof FormData || typeof (config.data as { pipe?: unknown })?.pipe === 'function') {
+            return response;
+          }
+          // 去掉旧 token，让请求拦截器注入新的
+          config.url = (config.url ?? '')
+            .replace(/([?&])access_token=[^&]*/, '$1')
+            .replace(/[?&]$/, '')
+            .replace(/\?&/, '?');
+          return this.httpClient.request(config);
         }
         return response;
       },
@@ -117,6 +155,8 @@ export class WechatApiClient {
           headers: {
             ...formData.getHeaders(),
           },
+          // 10MB 素材在慢链路上可能超过全局 30s
+          timeout: 120000,
         }
       );
 
@@ -272,6 +312,8 @@ export class WechatApiClient {
           headers: {
             ...formData.getHeaders(),
           },
+          // 10MB 素材在慢链路上可能超过全局 30s
+          timeout: 120000,
         }
       );
 
@@ -301,6 +343,8 @@ export class WechatApiClient {
           headers: {
             ...formData.getHeaders(),
           },
+          // 10MB 素材在慢链路上可能超过全局 30s
+          timeout: 120000,
         }
       );
 
@@ -1066,7 +1110,12 @@ export class WechatApiClient {
     const text = Buffer.from(response.data as ArrayBuffer).toString('utf8');
 
     if (contentType.includes('json') || /^\s*\{/.test(text)) {
-      const parsed = JSON.parse(text);
+      let parsed: Record<string, any>;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error('Get material failed: POST /cgi-bin/material/get_material returned invalid JSON');
+      }
       if (parsed.errcode && parsed.errcode !== 0) {
         throw new Error(`Get material failed: ${parsed.errmsg} (${parsed.errcode})`);
       }
@@ -1083,10 +1132,15 @@ export class WechatApiClient {
    * 旧实现误用 GET /cgi-bin/datacube/<name>，该路径不存在（实测 404）。
    */
   private async postDatacube(name: string, beginDate: string, endDate: string): Promise<any> {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    // 「昨日」按北京时间算：服务器常用 UTC，0:00–8:00 时本地日期还停在昨天
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
     if (endDate >= today) {
-      throw new Error(`datacube 接口的 endDate 最晚为昨日（收到 ${endDate}）`);
+      throw new Error(`datacube 接口的 endDate 最晚为昨日（北京时间 ${today}，收到 ${endDate}）`);
     }
 
     const response = await this.httpClient.post(`/datacube/${name}`, {

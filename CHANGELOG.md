@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### 全面评审修复（安全 / 正确性 / 协议）
+
+- 未设 `MCP_HTTP_TOKEN` 时 http/sse 强制只监听 `127.0.0.1`；无鉴权对外需显式 `MCP_HTTP_ALLOW_ANONYMOUS=1`
+- `filePath` 上传改为按 `realpath` 校验，拒绝 `..`、隐藏文件/目录与系统目录，符号链接无法绕过
+- `wechat_account.get_rid_info` 返回前对 `access_token` 脱敏（URL 与 JSON body）
+- 域工具合并参数一律可选、同名异型参数用 union 合并，修复 `wechat_messaging_read` 被无关必填 `scene` 卡死与 `send_by_openid` 不接受数组
+- `search_actions` 返回截断前的 `matched`、`returned`、`truncated` 与 `offset`，空白关键词不再返回随机结果
+- `wechat_menu.create` 标记为破坏性（整份替换菜单）；不支持的素材下载返回 `isError` 而不是伪成功
+- GET 返回非 JSON（网关页）也按错误处理，不再被当成「0 个粉丝」；永久素材 JSON 解析失败带接口名
+- SSE 初始化失败与会话关闭路径补齐清理，`/messages` 不再因断连的 rejected promise 终止进程
+- 删除未消费的 `TOOL_ANNOTATIONS`；`build:prod` 补齐 CLI 可执行权限；目录覆盖测试改为双向校验
+- 草稿字段限制对齐官方文档：标题 32、作者 16、正文 <20000 字符且 <1M；图文最多 8 篇
+- 永久图文素材只接受 news 且强制 `thumbMediaId`，不再静默丢弃 newspic 字段
+- datacube「昨日」守卫改用北京时间，UTC 服务器凌晨不再误拒合法查询
+- token 重试不再重放单次可读的 multipart body，并能识别 arraybuffer 响应中的 40001；上传请求超时放宽到 120s
+- 评论 `msgDataId` 接受 submit 返回的字符串；群发 `isToAll:false` 时强制要求 `tagId`
+- 发表内容统计拦截 2025-11-01 之前的查询；统计描述不再把消息/接口接口标为停维护
+- 订阅消息描述改为「认证公众号/服务号」；移除未实现的 `mpnewsarticle` 建议
+- token 被微信判定失效（40001/40014/42001）时自动刷新并重试一次；token 端点返回非 JSON/无效字段时直接报错，不再缓存 `undefined`
+- SSE 全进程共享 AuthManager，避免多连接互相顶掉 token；SSE CORS 改为按白名单逐请求回显
+- `/mcp` 改为先鉴权再解析 body；统一 JSON 错误出口，不再泄漏 Express HTML 堆栈
+- 库入口 `dist/src/index.js` 可正常 import；不再因导入而执行 CLI
+- 空加密密钥改为启动失败而非静默明文；数据库文件权限收紧为 `0600`
+- 读写分离测试补齐限定名动作，不再静默跳过
+
 ## v2.3.0 (2026-11-28)
 
 ### 接口契约全面对齐微信官方文档

@@ -27,9 +27,11 @@ export const DOMAINS: Domain[] = [
     title: '内容（草稿与发布）',
   },
   {
+    // 图文内图片上传（wechat_upload_img）是单操作工具，没有 action，
+    // 不在域工具里暴露；用 search_actions → execute_write_action 调用。
     key: 'wechat_media',
-    bases: ['wechat_permanent_media', 'wechat_media_upload', 'wechat_upload_img'],
-    title: '素材（永久/临时/图文内图片）',
+    bases: ['wechat_permanent_media', 'wechat_media_upload'],
+    title: '素材（永久/临时）',
   },
   {
     key: 'wechat_audience',
@@ -55,7 +57,7 @@ const BASE_TOOL = new Map<string, McpTool>(mcpTools.map((t) => [t.name, t]));
  * 裸名会按目录顺序解析到第一个，导致另一个动作不可达（甚至删错对象）。
  * 重名动作一律用「前缀_动作」暴露，例如 draft_delete / publish_delete。
  */
-const TOOL_ALIAS: Record<string, string> = {
+export const TOOL_ALIAS: Record<string, string> = {
   wechat_draft: 'draft',
   wechat_publish: 'publish',
   wechat_permanent_media: 'permanent',
@@ -108,15 +110,25 @@ function makeDomainTool(domain: Domain, kind: 'read' | 'write'): McpTool | null 
   const actions = [...nameToSpec.keys()];
   const destructive = specs.some((s) => s.mode === 'd');
 
-  // 合并本域各原始工具的参数定义（排除 action，由本工具收窄提供）
+  // 合并本域各原始工具的参数定义（排除 action，由本工具收窄提供）。
+  // 同名参数在不同工具里类型可能不同（如 toUser 在模板消息是 string、群发是 string[]），
+  // 取第一个会让另一个动作完全不可调用，因此用 union 合并。
+  // 合并后一律可选：同一参数在不同动作里必填性不同（如订阅 send 需要 scene，
+  // 模板 get_all_templates 不需要），保留任一来源的 required 会让其他动作被误判。
+  // 每个动作真正的必填项和类型由所属工具的 zod schema 在 handler 内校验。
   const paramShapes: Record<string, z.ZodTypeAny> = {};
   for (const base of domain.bases) {
     const tool = BASE_TOOL.get(base);
     if (!tool) continue;
     for (const [k, v] of Object.entries(tool.inputSchema)) {
       if (k === 'action') continue;
-      if (!(k in paramShapes)) paramShapes[k] = v as z.ZodTypeAny;
+      const next = v as z.ZodTypeAny;
+      const existing = paramShapes[k];
+      paramShapes[k] = existing ? z.union([existing, next]) : next;
     }
+  }
+  for (const k of Object.keys(paramShapes)) {
+    paramShapes[k] = paramShapes[k].optional();
   }
 
   const actionHint = specs

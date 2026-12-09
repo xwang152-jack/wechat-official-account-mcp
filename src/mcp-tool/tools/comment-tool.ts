@@ -5,7 +5,9 @@ import { jsonResult } from '../json-result.js';
 
 const commentToolSchema = z.object({
   action: z.enum(['open', 'close', 'list', 'mark_elect', 'unmark_elect', 'delete', 'reply', 'delete_reply']),
-  msgDataId: z.number().describe('群发消息的数据ID（msg_data_id）'),
+  // freepublish/submit 返回字符串，评论接口要数字：两种都接受后统一转数字
+  msgDataId: z.union([z.number(), z.string().min(1)]).transform(Number)
+    .describe('群发消息的数据ID（msg_data_id）；submit 返回的字符串可直接传入'),
   index: z.number().default(0).describe('多图文中的文章索引（从0开始）'),
   userCommentId: z.number().optional().describe('评论ID'),
   begin: z.number().optional().describe('评论列表起始位置'),
@@ -20,7 +22,8 @@ export const commentMcpTool: McpTool = {
   description: '微信公众号评论管理工具。管理已群发文章的评论，包括打开/关闭评论、查看评论列表、精选/删除/回复评论。',
   inputSchema: {
     action: z.enum(['open', 'close', 'list', 'mark_elect', 'unmark_elect', 'delete', 'reply', 'delete_reply']),
-    msgDataId: z.number().describe('群发消息的数据ID'),
+    msgDataId: z.union([z.number(), z.string().min(1)]).transform(Number)
+      .describe('群发消息的数据ID（submit 返回的字符串可直接传入）'),
     index: z.number().default(0).describe('多图文中的文章索引'),
     userCommentId: z.number().optional().describe('评论ID'),
     begin: z.number().optional().describe('评论列表起始位置'),

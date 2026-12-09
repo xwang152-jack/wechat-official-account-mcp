@@ -117,7 +117,16 @@ export class AuthManager {
         throw new Error(`Failed to get access token: ${response.data.errmsg} (${response.data.errcode})`);
       }
 
-      const { access_token, expires_in } = response.data;
+      // 200 但返回 HTML/网关页时 data 是字符串，errcode 为 undefined；
+      // 不校验会把 undefined token 存进缓存，之后每次请求都重新刷新（旧接口下互相顶掉）。
+      const { access_token, expires_in } = response.data ?? {};
+      if (
+        typeof access_token !== 'string' || access_token.length === 0 ||
+        !Number.isFinite(expires_in) || expires_in <= 0
+      ) {
+        throw new Error('Failed to get access token: unexpected response from token endpoint');
+      }
+
       const expiresAt = Date.now() + (expires_in * 1000);
 
       this.tokenInfo = {
@@ -135,6 +144,19 @@ export class AuthManager {
       logger.error('Failed to refresh access token:', error);
       throw error;
     }
+  }
+
+  /**
+   * 丢弃缓存并强制刷新（token 被微信判定失效时用）。
+   * 复用 getAccessToken 的 refreshPromise 锁，并发请求只刷新一次。
+   */
+  async refreshAccessTokenOnce(usedToken?: string): Promise<AccessTokenInfo> {
+    // 别的请求已经换过 token 时不再重复刷新，否则旧接口下会把新 token 又顶掉
+    if (usedToken && this.tokenInfo && this.tokenInfo.accessToken !== usedToken) {
+      return this.tokenInfo;
+    }
+    this.tokenInfo = null;
+    return this.getAccessToken();
   }
 
   /**

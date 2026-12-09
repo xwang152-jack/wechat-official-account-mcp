@@ -23,7 +23,7 @@ const subscribeSendSchema = z.object({
 
 export const subscribeMsgMcpTool: McpTool = {
   name: 'wechat_subscribe_msg',
-  description: '微信公众号一次性订阅通知 - 给已授权用户发送订阅消息（仅认证服务号）',
+  description: '微信公众号一次性订阅通知 - 给已授权用户发送订阅消息（仅认证公众号/服务号）',
   inputSchema: subscribeSendSchema.shape,
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = subscribeSendSchema.parse(params);

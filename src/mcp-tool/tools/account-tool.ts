@@ -3,6 +3,14 @@ import { McpTool } from '../types.js';
 import { WechatApiClient } from '../../wechat/api-client.js';
 import { jsonResult } from '../json-result.js';
 
+/** rid 详情里的请求 URL/请求体可能带 access_token，返回前脱敏 */
+function redactSecrets(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  return value
+    .replace(/((?:access_token|appsecret|secret)=)[^&\s"']+/gi, '$1***')
+    .replace(/("(?:access_token|appsecret|secret)"\s*:\s*")[^"]*"/gi, '$1***"');
+}
+
 const accountToolSchema = z.object({
   action: z.enum([
     'clear_quota',
@@ -95,9 +103,9 @@ export const accountMcpTool: McpTool = {
             ? new Date(request.invoke_time * 1000).toISOString()
             : null,
           costInMs: request.cost_in_ms ?? null,
-          requestUrl: request.request_url || null,
-          requestBody: request.request_body || null,
-          responseBody: request.response_body || null,
+          requestUrl: redactSecrets(request.request_url),
+          requestBody: redactSecrets(request.request_body),
+          responseBody: redactSecrets(request.response_body),
           clientIp: request.client_ip || null,
         });
       }

@@ -3,7 +3,7 @@ import { WechatToolResult, McpTool } from '../types.js';
 import { WechatApiClient } from '../../wechat/api-client.js';
 import FormData from 'form-data';
 import { validateFilePath, draftArticleSchema } from '../../utils/validation.js';
-import { jsonResult } from '../json-result.js';
+import { jsonResult, failureResult } from '../json-result.js';
 
 // 永久素材工具参数Schema
 const permanentMediaToolSchema = z.object({
@@ -16,7 +16,7 @@ const permanentMediaToolSchema = z.object({
   fileName: z.string().optional(),
   title: z.string().optional(),
   introduction: z.string().optional(),
-  articles: z.array(draftArticleSchema).optional(),
+  articles: z.array(draftArticleSchema).min(1).max(8).optional(),
   offset: z.number().optional(),
   count: z.number().optional(),
 });
@@ -54,6 +54,17 @@ async function handlePermanentMediaTool(args: unknown, apiClient: WechatApiClien
         if (!articles || articles.length === 0) {
           throw new Error('上传永久图文素材时 articles 不能为空');
         }
+
+        // /cgi-bin/material/add_news 只接受 news 文章，且每篇必须有封面；
+        // 允许 newspic 会静默丢掉 image_info，缺封面则被微信以 40007 拒绝。
+        articles.forEach((article, i) => {
+          if (article.articleType === 'newspic' || article.imageInfo) {
+            throw new Error(`第 ${i + 1} 篇是图片消息（newspic），永久图文素材接口只支持 news；请改用草稿接口创建`);
+          }
+          if (!article.thumbMediaId) {
+            throw new Error(`第 ${i + 1} 篇缺少 thumbMediaId（news 文章必须提供封面永久素材 ID）`);
+          }
+        });
 
         const result = await apiClient.addNews(articles.map((article) => formatNewsArticle(article)));
 
@@ -156,11 +167,10 @@ async function handlePermanentMediaTool(args: unknown, apiClient: WechatApiClien
 
       // 文档：图片/语音/缩略图直接返回素材二进制内容，只能如实说明工具通道不传文件
       if (result.binary) {
-        return jsonResult({
+        return failureResult('图片/语音/缩略图类永久素材返回二进制流，当前工具通道不返回文件内容', {
           action: 'get',
           mediaId,
           supported: false,
-          reason: '图片/语音/缩略图类永久素材返回二进制流，当前工具通道不返回文件内容',
         });
       }
 

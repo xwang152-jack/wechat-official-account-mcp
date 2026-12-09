@@ -3,7 +3,7 @@ import { WechatMcpTool } from '../../mcp-tool/index.js';
 import { SERVER_INSTRUCTIONS } from '../../mcp-tool/public-tools.js';
 import { AuthManager, createAuthManager } from '../../auth/auth-manager.js';
 import { initStdioServer, initSSEServer, initHttpServer } from '../transport/index.js';
-import { McpServerOptions } from './types';
+import { McpServerOptions } from './types.js';
 import { logger } from '../../utils/logger.js';
 import { getVersion } from '../../utils/version.js';
 

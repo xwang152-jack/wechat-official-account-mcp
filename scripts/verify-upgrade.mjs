@@ -130,6 +130,16 @@ function fakeClient(response = {}) {
   assert.deepEqual(client.calls[0], {
     method: 'getArticleRead', beginDate: '2026-01-01', endDate: '2026-01-01',
   });
+
+  await assert.rejects(
+    () => statisticsMcpTool.handler({
+      action: 'get_article_read',
+      beginDate: '2025-10-31',
+      endDate: '2025-10-31',
+    }, fakeClient({ list: [] })),
+    /2025-11-01/,
+    '发表内容数据起始日之前的查询应显式报错'
+  );
   console.log('✓ 4. 发表内容统计日期守卫');
 }
 
@@ -233,10 +243,16 @@ function fakeClient(response = {}) {
   }));
   assert.match(noResponse.message, /没有收到完整响应/);
 
-  const nonJson = captured(() => handlers.fulfilled({
+  // fulfilled 拦截器是 async（token 失效重试需要 await），失败以 rejected Promise 返回
+  const nonJson = await handlers.fulfilled({
     status: 200, data: '<html>ok</html>', config: { method: 'post', url: '/cgi-bin/draft/add' },
-  }));
+  }).then(() => assert.fail('应当抛出错误'), (error) => error);
   assert.match(nonJson.message, /不是 JSON/);
+
+  const nonJsonGet = await handlers.fulfilled({
+    status: 200, data: '<html>gateway</html>', config: { method: 'get', url: '/cgi-bin/user/get' },
+  }).then(() => assert.fail('应当抛出错误'), (error) => error);
+  assert.match(nonJsonGet.message, /不是 JSON/, 'GET 返回 HTML 也必须报错，不能当成空结果');
 
   console.log('✓ 7. 上游失败文案');
 }
@@ -260,7 +276,15 @@ function fakeClient(response = {}) {
   assert.deepEqual(JSON.parse(seen[0].data), {
     begin_date: '2026-01-01', end_date: '2026-01-02',
   });
-  console.log('✓ 8. datacube 请求形态');
+
+  // 「昨日」必须按北京时间判断，不能跟随 host 本地时区
+  const shToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  await assert.rejects(
+    () => client.getBizSummary(shToday, shToday),
+    /最晚为昨日/,
+    '北京时间当天必须被拒绝'
+  );
+  console.log('✓ 8. datacube 请求形态（含北京时间昨日守卫）');
 }
 
 // ---------- 9. 发布删除与 publish_id 类型 ----------
@@ -312,6 +336,207 @@ function fakeClient(response = {}) {
     '裸重名动作应提示限定名'
   );
   console.log('✓ 10. 域工具重名动作按限定名分发');
+}
+
+// ---------- 11. 本地文件路径校验 ----------
+{
+  const { validateFilePath } = await import('../dist/src/utils/validation.js');
+  const { mkdtempSync, writeFileSync, symlinkSync, realpathSync } = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'wechat-mcp-path-'));
+  const media = path.join(dir, 'image.jpg');
+  writeFileSync(media, 'x');
+  assert.equal(validateFilePath(media), realpathSync(media), '普通媒体文件应允许');
+
+  const hidden = path.join(dir, '.env');
+  writeFileSync(hidden, 'SECRET');
+  assert.throws(() => validateFilePath(hidden), /隐藏/, '隐藏文件应拒绝');
+
+  const link = path.join(dir, 'link.jpg');
+  symlinkSync(hidden, link);
+  assert.throws(() => validateFilePath(link), /隐藏/, '符号链接指向隐藏文件应拒绝');
+
+  assert.throws(() => validateFilePath(path.join(dir, 'nope.jpg')), /不存在/, '不存在的文件应拒绝');
+  assert.throws(() => validateFilePath(`${dir}/../image.jpg`), /父目录/, '.. 应拒绝');
+  assert.throws(() => validateFilePath(dir), /普通文件/, '目录应拒绝');
+  console.log('✓ 11. 本地文件路径校验（隐藏文件与符号链接）');
+}
+
+// ---------- 12. rid 详情脱敏 ----------
+{
+  const { accountMcpTool } = await import('../dist/src/mcp-tool/tools/account-tool.js');
+  const client = {
+    getRidInfo: async () => ({
+      request: {
+        invoke_time: 1,
+        cost_in_ms: 2,
+        request_url: 'https://api.weixin.qq.com/cgi-bin/x?access_token=SECRET&a=1',
+        request_body: '{"access_token":"SECRET2","b":1}',
+        response_body: 'ok',
+        client_ip: '1.2.3.4',
+      },
+    }),
+  };
+  const result = await accountMcpTool.handler({ action: 'get_rid_info', rid: 'R' }, client);
+  const text = result.content[0].text;
+  assert.doesNotMatch(text, /SECRET2?/, 'rid 详情不能回传 access_token');
+  assert.match(text, /access_token=\*\*\*/);
+  assert.match(text, /\\"access_token\\":\\"\*\*\*\\"/);
+  console.log('✓ 12. rid 详情对 access_token 脱敏');
+}
+
+// ---------- 13. 域工具合并 schema 与库入口 ----------
+{
+  const { z } = await import('zod');
+  const { domainTools } = await import('../dist/src/mcp-tool/domains.js');
+
+  // 合并 schema 不能把某个动作的必填参数强加给同域其他动作（messaging_read 曾被 scene 卡死）
+  const messagingRead = domainTools.find((t) => t.name === 'wechat_messaging_read');
+  const parsed = z.object(messagingRead.inputSchema).safeParse({ action: 'get_all_templates' });
+  assert.ok(parsed.success, `messaging_read 不应强制无关参数: ${parsed.error?.message}`);
+
+  // package.json main/types 指向的库入口必须真能 import，且不能在导入时执行 CLI
+  const lib = await import('../dist/src/index.js');
+  assert.equal(typeof lib.initWechatMcpServer, 'function', '库入口应可导入');
+  console.log('✓ 13. 域工具合并 schema 可选化 / 库入口可导入');
+}
+
+// ---------- 14. token 失效自动刷新重试 ----------
+{
+  const { WechatApiClient } = await import('../dist/src/wechat/api-client.js');
+  let token = 'OLD';
+  let refreshes = 0;
+  const auth = {
+    getAccessToken: async () => ({ accessToken: token, expiresIn: 7200, expiresAt: Date.now() + 7200000 }),
+    refreshAccessTokenOnce: async (used) => {
+      if (used && used !== token) {
+        return { accessToken: token, expiresIn: 7200, expiresAt: Date.now() + 7200000 };
+      }
+      refreshes++;
+      token = 'NEW';
+      return { accessToken: token, expiresIn: 7200, expiresAt: Date.now() + 7200000 };
+    },
+  };
+
+  const client = new WechatApiClient(auth);
+  const seen = [];
+  client.httpClient.defaults.adapter = async (config) => {
+    seen.push(config.url);
+    const data = seen.length === 1
+      ? { errcode: 40001, errmsg: 'invalid credential' }
+      : { errcode: 0, ok: true };
+    return { data, status: 200, statusText: 'OK', headers: {}, config };
+  };
+
+  const res = await client.httpClient.get('/cgi-bin/test');
+  assert.equal(refreshes, 1, 'token 失效应刷新一次');
+  assert.equal(seen.length, 2, '应只重试一次');
+  assert.match(seen[0], /access_token=OLD/);
+  assert.match(seen[1], /access_token=NEW/);
+  assert.equal(res.data.ok, true);
+  console.log('✓ 14. token 失效（40001）自动刷新并重试一次');
+
+  // multipart body 是单次可读流：只刷新 token，不重放（否则会发出空 body）
+  let token2 = 'OLD2';
+  let refreshes2 = 0;
+  const client2 = new WechatApiClient({
+    getAccessToken: async () => ({ accessToken: token2, expiresIn: 7200, expiresAt: Date.now() + 7200000 }),
+    refreshAccessTokenOnce: async () => {
+      refreshes2++;
+      token2 = 'NEW2';
+      return { accessToken: token2, expiresIn: 7200, expiresAt: Date.now() + 7200000 };
+    },
+  });
+  const { default: FormDataPkg } = await import('form-data');
+  const fd = new FormDataPkg();
+  fd.append('media', Buffer.from('x'), 'x.jpg');
+  let calls2 = 0;
+  client2.httpClient.defaults.adapter = async (config) => {
+    calls2++;
+    return { data: { errcode: 40001, errmsg: 'invalid credential' }, status: 200, statusText: 'OK', headers: {}, config };
+  };
+  await client2.httpClient.post('/cgi-bin/media/upload?type=image', fd, { headers: fd.getHeaders() });
+  assert.equal(calls2, 1, 'form-data 不应被重放');
+  assert.equal(refreshes2, 1, 'form-data 场景也应刷新 token 供后续调用');
+
+  // arraybuffer 响应里的 40001 也要识别并重试
+  let token3 = 'OLD3';
+  const client3 = new WechatApiClient({
+    getAccessToken: async () => ({ accessToken: token3, expiresIn: 7200, expiresAt: Date.now() + 7200000 }),
+    refreshAccessTokenOnce: async () => {
+      token3 = 'NEW3';
+      return { accessToken: token3, expiresIn: 7200, expiresAt: Date.now() + 7200000 };
+    },
+  });
+  let calls3 = 0;
+  client3.httpClient.defaults.adapter = async (config) => {
+    calls3++;
+    const body = calls3 === 1 ? Buffer.from('{"errcode":40001}') : Buffer.from('{"ok":true}');
+    return { data: body, status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, config };
+  };
+  const res3 = await client3.httpClient.post(
+    '/cgi-bin/material/get_material', { media_id: 'M' }, { responseType: 'arraybuffer' }
+  );
+  assert.equal(calls3, 2, 'arraybuffer 的 40001 应重试一次');
+  assert.equal(res3.data.toString(), '{"ok":true}');
+  console.log('✓ 14b. 流式 body 不重放 / arraybuffer 错误可重试');
+}
+
+// ---------- 15. search_actions 分页与跨工具参数类型 ----------
+{
+  const { z } = await import('zod');
+  const { domainTools } = await import('../dist/src/mcp-tool/domains.js');
+  const { searchActionsTool } = await import('../dist/src/mcp-tool/tools/meta-tools.js');
+
+  const page1 = JSON.parse((await searchActionsTool.handler({ query: 'wechat', limit: 20 }, {})).content[0].text);
+  assert.equal(page1.returned, 20, '应返回 limit 条');
+  assert.equal(page1.matched, 101, 'matched 应为截断前的真实匹配数');
+  assert.equal(page1.truncated, true, '还有下一页时应标记 truncated');
+
+  const page2 = JSON.parse((await searchActionsTool.handler({ query: 'wechat', limit: 20, offset: 20 }, {})).content[0].text);
+  assert.equal(page2.offset, 20);
+  assert.notDeepEqual(page2.actions.map((a) => a.id), page1.actions.map((a) => a.id), 'offset 应换页');
+
+  await assert.rejects(
+    () => searchActionsTool.handler({ query: '   ' }, {}),
+    /不能为空/,
+    '空白关键词应拒绝，而不是返回随机 20 条'
+  );
+
+  // 同名参数在不同工具里类型不同：toUser 在模板消息是 string、群发是 string[]
+  const messagingWrite = domainTools.find((t) => t.name === 'wechat_messaging_write');
+  const parsed = z.object(messagingWrite.inputSchema).safeParse({
+    action: 'send_by_openid', toUser: ['a', 'b'],
+  });
+  assert.ok(parsed.success, `send_by_openid 应接受 openid 数组: ${parsed.error?.message}`);
+  console.log('✓ 15. search_actions 分页 / 合并 schema 类型 union');
+}
+
+// ---------- 16. 微信文档字段限制与永久图文校验 ----------
+{
+  const { articleTitleSchema, articleContentSchema } = await import('../dist/src/utils/validation.js');
+  assert.equal(articleTitleSchema.safeParse('字'.repeat(32)).success, true);
+  assert.equal(articleTitleSchema.safeParse('字'.repeat(33)).success, false, '标题上限 32 字');
+  assert.equal(articleContentSchema.safeParse('a'.repeat(19999)).success, true);
+  assert.equal(articleContentSchema.safeParse('a'.repeat(20000)).success, false, '正文必须少于 2 万字符');
+
+  const { permanentMediaTool } = await import('../dist/src/mcp-tool/tools/permanent-media-tool.js');
+  await assert.rejects(
+    () => permanentMediaTool.handler({ action: 'add', type: 'news', articles: [{ title: 'T', content: 'C' }] }, {}),
+    /thumbMediaId/,
+    '永久图文缺封面应本地报错'
+  );
+  await assert.rejects(
+    () => permanentMediaTool.handler({
+      action: 'add', type: 'news',
+      articles: [{ articleType: 'newspic', title: 'T', content: 'C', imageInfo: { imageList: [{ imageMediaId: 'M' }] } }],
+    }, {}),
+    /newspic/,
+    '永久图文接口不接受 newspic'
+  );
+  console.log('✓ 16. 文档字段限制 / 永久图文 news 校验');
 }
 
 console.log('\n全部检查通过。');

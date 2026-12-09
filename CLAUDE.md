@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is a WeChat Official Account MCP (Model Context Protocol) server that provides AI applications like Claude Desktop, Cursor, and Trae AI with seamless integration to WeChat Official Account APIs. The project implements MCP tools for managing WeChat media, drafts, and publishing functionality.
 
-**Tech Stack**: Node.js 20.17+, TypeScript, MCP SDK, SQLite, Axios, Zod, Express (for SSE transport), crypto-js (for encryption)
+**Tech Stack**: Node.js 20.17+, TypeScript, MCP SDK, SQLite, Axios, Zod, Express (HTTP/SSE transports), crypto-js (for encryption)
 
 ## Essential Commands
 
@@ -46,8 +46,9 @@ npx wechat-official-account-mcp mcp -a <app_id> -s <app_secret>
 
 - `-a, --app-id <appId>`: WeChat App ID (required)
 - `-s, --app-secret <appSecret>`: WeChat App Secret (required)
-- `-m, --mode <mode>`: Transport mode - `stdio` (default) or `sse`
-- `-p, --port <port>`: Port for SSE mode (default: 3000)
+- `-m, --mode <mode>`: Transport mode - `stdio` (default), `http`, or `sse`
+- `-p, --port <port>`: Port for http/sse mode (default: 3000)
+- `--host <host>`: Bind address for http/sse mode (default: `0.0.0.0`; forced to `127.0.0.1` when `MCP_HTTP_TOKEN` is unset)
 
 ### Packaging & Release
 
@@ -75,7 +76,7 @@ npm run pack:dry
 - `shared/types.ts` - Server configuration types (`McpServerOptions`)
 - `transport/stdio.ts` - stdio transport for local MCP clients (default for Claude Desktop)
 - `transport/http.ts` - **Streamable HTTP** transport (recommended for remote). Stateless: a fresh server+transport per request, sharing one AuthManager/SQLite credential layer for the process lifetime. Bearer auth via `MCP_HTTP_TOKEN`; origin allowlist via `CORS_ORIGIN`. Endpoints: `POST /mcp`, `GET /healthz`, `POST /upload` (bearer auth, raw body, 10mb limit, query `filename` + `type`).
-- `transport/sse.ts` - SSE transport, **deprecated by the MCP spec**. Retained for compatibility; `/sse` and `/messages` require the same Bearer token when `MCP_HTTP_TOKEN` is set (warns if unset); `--mode sse` logs a warning.
+- `transport/sse.ts` - SSE transport, **deprecated by the MCP spec**. Retained for compatibility; `/sse` and `/messages` require the same Bearer token when `MCP_HTTP_TOKEN` is set and otherwise bind to `127.0.0.1`; shares one AuthManager across connections; `--mode sse` logs a warning.
 
 Deployment is **single-tenant self-hosted by design**. Multi-tenant hosting was evaluated and rejected: Claude connectors don't support user-pasted static credentials (`static_bearer` is unsupported), and WeChat requires the caller's IP to be whitelisted on each account (`40164 invalid ip`).
 
@@ -169,8 +170,8 @@ The public surface follows read/write separation, which Anthropic connector revi
 `src/mcp-tool/registry.ts` holds the action catalog — **the single source of truth** for each of the 101 actions' mode (`r` read-only / `w` additive write / `d` destructive). Domain tools are *generated* from it; their action implementations and parameter schemas are reused from the implementation layer.
 
 Rules when changing this:
-- A new action must be registered in `ACTION_CATALOG`, or `npm test` fails.
-- Never let a `*_read` tool expose a non-`r` action — `npm test` and `scripts/verify-mcp-protocol.mjs` both guard this, and `dispatchAction()` rejects it at runtime.
+- A new action must be registered in `ACTION_CATALOG` **and** have a matching implementation in its tool's action enum, or `npm test` fails (checks both directions).
+- Never let a `*_read` tool expose a non-`r` action — `npm test` fails on that, `dispatchAction()` rejects it at runtime, and `scripts/verify-mcp-protocol.mjs` guards the `execute_read_action` routing.
 - Long-tail capabilities stay behind `search_actions` + `execute_*_action` rather than getting their own tool; this keeps the surface in the recommended 1–15 range.
 
 ## Important Implementation Notes
@@ -183,7 +184,7 @@ Rules when changing this:
 - **CLI Executable**: The `postbuild` script ensures `dist/src/cli.js` has executable permissions (`chmod +x`)
 - **API Client Pattern**: The `WechatApiClient` class has automatic token injection via request interceptor - never manually add `access_token` to URLs
 - **Storage**: SQLite database at `./data/wechat-mcp.db` (auto-created on first run); the `data/` directory is gitignored
-- **Testing**: No Jest/Vitest suite exists. `npm test` runs `build:prod`, `test-tools.js` (tool registration, read/write separation, stdio log channel) and the in-process checks in `scripts/verify-upgrade.mjs` / `verify-api-normalization.mjs`. `npm run verify` also runs `verify-mcp-protocol.mjs` and `verify-http-transport.mjs`, which spawn the real CLI against a temporary `DB_PATH` (never the developer's `./data/wechat-mcp.db`).
+- **Testing**: No Jest/Vitest suite exists. `npm test` runs `build:prod`, `test-tools.js` (tool registration, read/write separation, stdio log channel) and the in-process checks in `scripts/verify-upgrade.mjs` / `verify-api-normalization.mjs`. `npm run verify` also runs `verify-mcp-protocol.mjs`, `verify-http-transport.mjs` and `verify-sse-transport.mjs`, which spawn the real CLI against a temporary `DB_PATH` (never the developer's `./data/wechat-mcp.db`).
 
 ## Testing & Quality
 
@@ -194,7 +195,8 @@ Rules when changing this:
 ## Environment Variables
 
 - `LOG_LEVEL` - `TRACE` | `DEBUG` | `INFO` | `WARN` | `ERROR` | `SILENT` (default `INFO`)
-- `MCP_HTTP_TOKEN` - Bearer token required by the HTTP transport
+- `MCP_HTTP_TOKEN` - Bearer token required by the HTTP transport. If unset, http/sse bind to `127.0.0.1` only
+- `MCP_HTTP_ALLOW_ANONYMOUS` - `1` opts out of the loopback fallback, allowing unauthenticated http/sse on any bind address
 - `CORS_ORIGIN` - Comma-separated CORS whitelist for the HTTP and SSE transports (e.g., `https://domain1.com,https://domain2.com`)
 - `WECHAT_MCP_SECRET_KEY` - AES encryption key override (otherwise `data/.secret-key` is auto-generated)
 - `WECHAT_MCP_SECRET_KEY_FILE` - Path to a file containing the encryption key
@@ -215,7 +217,7 @@ Rules when changing this:
 3. Define your Zod schema (reuse existing schemas from `utils/validation.ts` when possible)
 4. Export the tool implementing `McpTool` interface
 5. Add to the `mcpTools` array in `src/mcp-tool/tools/index.ts`
-6. **Register public-tool annotations in `PUBLIC_ANNOTATIONS`** (public-tools.ts). Required: `title`, `readOnlyHint`, `destructiveHint`; `npm test` fails if a public tool has no annotation entry. `TOOL_ANNOTATIONS` in `tools/index.ts` is the implementation-layer table and is not currently consumed.
+6. **Register public-tool annotations in `PUBLIC_ANNOTATIONS`** (public-tools.ts). Required: `title`, `readOnlyHint`, `destructiveHint`; `npm test` fails if a public tool has no annotation entry.
 
 **Tool annotations**: `readOnlyHint: true` for tools that never modify remote data; `destructiveHint: true` for tools that can delete or overwrite existing remote content (as opposed to purely additive operations). These drive Claude's auto-permission behavior — read-only tools skip per-call confirmation, destructive tools always prompt.
 
