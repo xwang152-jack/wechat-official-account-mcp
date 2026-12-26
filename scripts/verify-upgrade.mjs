@@ -16,6 +16,12 @@
  * 10. 域工具重名动作按限定名分发
  */
 import assert from 'node:assert/strict';
+import axios from 'axios';
+import CryptoJS from 'crypto-js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const { draftMcpTool } = await import('../dist/src/mcp-tool/tools/draft-tool.js');
 const { statisticsMcpTool } = await import('../dist/src/mcp-tool/tools/statistics-tool.js');
@@ -209,6 +215,7 @@ function fakeClient(response = {}) {
 {
   const { WechatApiClient } = await import('../dist/src/wechat/api-client.js');
   const client = new WechatApiClient({
+    getConfigRevision: () => 0,
     getAccessToken: async () => ({ accessToken: 'T' }),
     getAppId: () => 'wx',
   });
@@ -262,6 +269,7 @@ function fakeClient(response = {}) {
   const { WechatApiClient } = await import('../dist/src/wechat/api-client.js');
   const seen = [];
   const client = new WechatApiClient({
+    getConfigRevision: () => 0,
     getAccessToken: async () => ({ accessToken: 'T' }),
     getAppId: () => 'wx',
   });
@@ -409,6 +417,7 @@ function fakeClient(response = {}) {
   let token = 'OLD';
   let refreshes = 0;
   const auth = {
+    getConfigRevision: () => 0,
     getAccessToken: async () => ({ accessToken: token, expiresIn: 7200, expiresAt: Date.now() + 7200000 }),
     refreshAccessTokenOnce: async (used) => {
       if (used && used !== token) {
@@ -442,6 +451,7 @@ function fakeClient(response = {}) {
   let token2 = 'OLD2';
   let refreshes2 = 0;
   const client2 = new WechatApiClient({
+    getConfigRevision: () => 0,
     getAccessToken: async () => ({ accessToken: token2, expiresIn: 7200, expiresAt: Date.now() + 7200000 }),
     refreshAccessTokenOnce: async () => {
       refreshes2++;
@@ -464,6 +474,7 @@ function fakeClient(response = {}) {
   // arraybuffer 响应里的 40001 也要识别并重试
   let token3 = 'OLD3';
   const client3 = new WechatApiClient({
+    getConfigRevision: () => 0,
     getAccessToken: async () => ({ accessToken: token3, expiresIn: 7200, expiresAt: Date.now() + 7200000 }),
     refreshAccessTokenOnce: async () => {
       token3 = 'NEW3';
@@ -537,6 +548,95 @@ function fakeClient(response = {}) {
     '永久图文接口不接受 newspic'
   );
   console.log('✓ 16. 文档字段限制 / 永久图文 news 校验');
+}
+
+// ---------- 17. 账号切换与 token 刷新的并发顺序 ----------
+{
+  const { AuthManager } = await import('../dist/src/auth/auth-manager.js');
+  const { WechatApiClient } = await import('../dist/src/wechat/api-client.js');
+  const dir = await mkdtemp(join(tmpdir(), 'wechat-auth-'));
+  const previousEnv = Object.fromEntries(
+    ['DB_PATH', 'WECHAT_MCP_SECRET_KEY', 'WECHAT_STABLE_TOKEN'].map(key => [key, process.env[key]]),
+  );
+  process.env.DB_PATH = join(dir, 'test.db');
+  process.env.WECHAT_MCP_SECRET_KEY = 'test-only-key';
+  process.env.WECHAT_STABLE_TOKEN = '0';
+  const originalGet = axios.get;
+  const manager = new AuthManager();
+  const configA = { appId: 'app-a', appSecret: 'secret-a' };
+  const configB = { appId: 'app-b', appSecret: 'secret-b' };
+  try {
+    await manager.initialize();
+    await manager.setConfig(configA);
+    let startToken, finishToken;
+    const tokenStarted = new Promise(resolve => { startToken = resolve; });
+    const pendingToken = new Promise(resolve => { finishToken = resolve; });
+    axios.get = async (_url, options) => {
+      if (options.params.appid === configA.appId) {
+        startToken();
+        await pendingToken;
+      }
+      return { data: { access_token: `token-${options.params.appid}`, expires_in: 7200 } };
+    };
+
+    const oldRead = manager.getAccessToken();
+    await tokenStarted;
+    const switchAccount = manager.setConfig(configB);
+    const newRead = manager.getAccessToken();
+    finishToken();
+    assert.equal((await oldRead).accessToken, 'token-app-a');
+    await switchAccount;
+    assert.equal((await newRead).accessToken, 'token-app-b');
+    assert.equal((await manager.getStorageManager().getAccessToken()).accessToken, 'token-app-b');
+
+    const client = new WechatApiClient(manager);
+    let requestStarted, finishRequest;
+    const started = new Promise(resolve => { requestStarted = resolve; });
+    const pending = new Promise(resolve => { finishRequest = resolve; });
+    let calls = 0;
+    client.httpClient.defaults.adapter = async config => {
+      calls++;
+      requestStarted();
+      await pending;
+      return { config, status: 200, data: { errcode: 40001 } };
+    };
+    const request = client.post('/cgi-bin/draft/add', {});
+    const rejection = assert.rejects(request, /公众号配置已变更/);
+    await started;
+    await manager.setConfig(configA);
+    finishRequest();
+    await rejection;
+    assert.equal(calls, 1, '账号切换后不能用新账号重试旧请求');
+
+    const db = new DatabaseSync(process.env.DB_PATH);
+    try {
+      const { app_secret: encrypted } = db.prepare('SELECT app_secret FROM config WHERE id = 1').get();
+      assert.match(encrypted, /^enc:v2:/);
+      assert.equal((await manager.getStorageManager().getConfig()).appSecret, configA.appSecret);
+      const fields = encrypted.split(':');
+      const tag = Buffer.from(fields[4], 'base64url');
+      tag[0] ^= 1;
+      fields[4] = tag.toString('base64url');
+      const updateSecret = db.prepare('UPDATE config SET app_secret = ? WHERE id = 1');
+      updateSecret.run(fields.join(':'));
+      assert.equal(await manager.getStorageManager().getConfig(), null);
+
+      const legacy = CryptoJS.AES.encrypt(configA.appSecret, process.env.WECHAT_MCP_SECRET_KEY).toString();
+      updateSecret.run(`enc:${legacy}`);
+      assert.equal((await manager.getStorageManager().getConfig()).appSecret, configA.appSecret);
+    } finally {
+      db.close();
+    }
+  } finally {
+    axios.get = originalGet;
+    await manager.dispose();
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+  console.log('✓ 17. 账号切换期间 token 缓存与重试隔离，新密文校验与旧库兼容');
 }
 
 console.log('\n全部检查通过。');

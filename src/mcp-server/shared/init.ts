@@ -31,7 +31,7 @@ export async function initWechatMcpServer(options: McpServerOptions, existingAut
   const authManager = existingAuthManager ?? await createAuthManager(appId, appSecret);
 
   // 创建微信MCP工具
-  const wechatTool = new WechatMcpTool(authManager);
+  const wechatTool = new WechatMcpTool(authManager, options.mode !== 'http' && options.mode !== 'sse');
   
   // 初始化工具
   await wechatTool.initialize(tools);

@@ -17,7 +17,7 @@ export const menuMcpTool: McpTool = {
       'delete_conditional',
       'get_selfmenu_info'
     ]),
-    menuData: z.record(z.unknown()).optional(),
+    menuData: z.record(z.string(), z.unknown()).optional(),
     menuId: menuIdSchema.optional(),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
@@ -106,7 +106,7 @@ function parseMenuParams(params: unknown) {
       'delete_conditional',
       'get_selfmenu_info'
     ]),
-    menuData: z.record(z.unknown()).optional(),
+    menuData: z.record(z.string(), z.unknown()).optional(),
     menuId: z.number().int().positive('菜单ID必须为正整数').optional(),
   }).parse(params);
 }

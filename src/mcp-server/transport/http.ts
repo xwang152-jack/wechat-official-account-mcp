@@ -1,5 +1,5 @@
 import express from 'express';
-import { timingSafeEqual } from 'node:crypto';
+import { configureHttpAccess, listenHttpServer } from './http-access.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { InitTransportServerFunction } from '../shared/index.js';
 import { createAuthManager } from '../../auth/auth-manager.js';
@@ -22,69 +22,16 @@ export const initHttpServer: InitTransportServerFunction = async (
   options,
 ) => {
   const { port = '3000', host: requestedHost = '0.0.0.0' } = options;
-  const httpToken = process.env.MCP_HTTP_TOKEN;
-  // 未设 token 时默认只监听回环，避免漏配一个环境变量就把持凭据的服务暴露到局域网/公网。
-  // 确实要无鉴权对外提供时显式设置 MCP_HTTP_ALLOW_ANONYMOUS=1。
-  const allowAnonymous = process.env.MCP_HTTP_ALLOW_ANONYMOUS === '1';
-  const host = !httpToken && !allowAnonymous ? '127.0.0.1' : requestedHost;
-
-  // 凭据层全进程共享：SQLite 连接与 token 刷新锁只建一次，
-  // 否则并发请求各取一次 token 会互相失效（40001），中断时还会关掉别人在用的库。
-  const sharedAuthManager = await createAuthManager(options.appId, options.appSecret);
-
   const app = express();
+  const { host, requireAuth, authenticated } = configureHttpAccess(
+    app,
+    requestedHost,
+    'Content-Type, Authorization, MCP-Protocol-Version, Last-Event-ID, Mcp-Session-Id',
+    'GET, POST, DELETE, OPTIONS',
+  );
 
-  // ---- CORS ----
-  // 生产环境必须显式配置 CORS_ORIGIN（逗号分隔白名单）；未配置时仅允许同源访问，
-  // 不使用通配符，避免任意站点携带凭据调用本服务。
-  const allowedOrigins = (process.env.CORS_ORIGIN ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  app.use((req, res, next) => {
-    const origin = req.headers.origin;
-    if (origin && allowedOrigins.includes(origin)) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-    }
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, MCP-Protocol-Version, Last-Event-ID, Mcp-Session-Id');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
-    }
-    next();
-  });
-
-  // ---- 鉴权 ----
-  // 设置 MCP_HTTP_TOKEN 后，所有 /mcp 请求必须带 `Authorization: Bearer <token>`。
-  // 本服务持有公众号凭据，暴露到公网时**应当**设置该变量。
-  if (!httpToken) {
-    logger.warn(
-      allowAnonymous
-        ? 'MCP_HTTP_TOKEN is not set — the HTTP endpoint is unauthenticated (MCP_HTTP_ALLOW_ANONYMOUS=1).'
-        : `MCP_HTTP_TOKEN is not set — binding to ${host} only. ` +
-          'Set MCP_HTTP_TOKEN before exposing this server beyond localhost.',
-    );
-  }
-
-  const requireAuth: express.RequestHandler = (req, res, next) => {
-    if (!httpToken) {
-      next();
-      return;
-    }
-    const header = req.headers.authorization ?? '';
-    const presented = Buffer.from(header.startsWith('Bearer ') ? header.slice(7) : '');
-    const expected = Buffer.from(httpToken);
-    // 定长比较，避免计时侧信道
-    if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
-      logger.warn('Rejected HTTP request with missing or invalid bearer token');
-      res.status(401).json({ error: 'unauthorized' });
-      return;
-    }
-    next();
-  };
+  // 并发请求复用 SQLite 连接和 token 刷新锁。
+  const sharedAuthManager = await createAuthManager(options.appId, options.appSecret);
 
   // ---- 健康检查 ----（不鉴权，供负载均衡/探活使用）
   app.get('/healthz', (_req, res) => {
@@ -179,7 +126,7 @@ export const initHttpServer: InitTransportServerFunction = async (
   // 微信图文正文可能较大，放宽请求体上限。
   app.post('/mcp', requireAuth, express.json({ limit: '4mb' }), async (req, res) => {
     try {
-      const { mcpServer } = await getNewServer(options, sharedAuthManager);
+      const { mcpServer } = await getNewServer({ ...options, mode: 'http' }, sharedAuthManager);
 
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined, // 无状态
@@ -239,12 +186,11 @@ export const initHttpServer: InitTransportServerFunction = async (
   });
 
   // ---- 启动 ----
-  const server = app.listen(Number(port), host, () => {
-    logger.info(`Streamable HTTP server listening on ${host}:${port}`);
-    logger.info(`  MCP endpoint: http://${host}:${port}/mcp`);
-    logger.info(`  Upload endpoint: http://${host}:${port}/upload`);
-    logger.info(`  Auth: ${httpToken ? 'bearer token required' : '⚠️  NONE (set MCP_HTTP_TOKEN)'}`);
-  });
+  const server = await listenHttpServer(app, Number(port), host, sharedAuthManager);
+  logger.info(`Streamable HTTP server listening on ${host}:${port}`);
+  logger.info(`  MCP endpoint: http://${host}:${port}/mcp`);
+  logger.info(`  Upload endpoint: http://${host}:${port}/upload`);
+  logger.info(`  Auth: ${authenticated ? 'bearer token required' : '⚠️  NONE (set MCP_HTTP_TOKEN)'}`);
 
   server.on('error', (error) => {
     logger.error('HTTP server error:', error);

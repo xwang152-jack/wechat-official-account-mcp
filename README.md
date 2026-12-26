@@ -2,17 +2,17 @@
 
 为 AI 应用（Claude Desktop、Cursor 等）提供微信公众号 API 集成的 MCP 服务。
 
-**当前版本**: `v2.2.1` · [更新日志](./CHANGELOG.md) · [开发者指南](./CLAUDE.md)
+[更新日志](./CHANGELOG.md) · [开发者指南](./CLAUDE.md)
 
-- **运行时**: Node.js 20.17+
-- **协议**: MCP (Model Context Protocol) · **存储**: SQLite · **语言**: TypeScript
+- **运行时**: Node.js 22.13 及后续 22.x，或 Node.js 24+
+- **协议**: MCP (Model Context Protocol) · **存储**: Node.js 内置 SQLite · **语言**: TypeScript
 
 ---
 
 ## 快速开始
 
 ```bash
-WECHAT_APP_ID=<your_app_id> WECHAT_APP_SECRET=<your_app_secret> npx wechat-official-account-mcp mcp
+WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret npx wechat-official-account-mcp mcp
 ```
 
 接入 Claude Desktop，在 `claude_desktop_config.json` 中添加：
@@ -22,7 +22,7 @@ WECHAT_APP_ID=<your_app_id> WECHAT_APP_SECRET=<your_app_secret> npx wechat-offic
   "mcpServers": {
     "wechat-official-account": {
       "command": "npx",
-      "args": ["wechat-official-account-mcp", "mcp"],
+      "args": ["-y", "wechat-official-account-mcp", "mcp"],
       "env": {
         "WECHAT_APP_ID": "<your_app_id>",
         "WECHAT_APP_SECRET": "<your_app_secret>"
@@ -34,7 +34,7 @@ WECHAT_APP_ID=<your_app_id> WECHAT_APP_SECRET=<your_app_secret> npx wechat-offic
 
 > 推荐用环境变量而非 `-a/-s` 参数传 AppSecret，避免密钥出现在进程命令行里。
 
-凭据会存入 `./data/wechat-mcp.db`，其中 `app_secret` 等敏感字段默认 AES 加密（密钥未指定时自动生成于 `./data/.secret-key`，权限 600）。
+凭据会存入 `./data/wechat-mcp.db`，新写入的敏感字段使用 AES-256-GCM 加密。未配置密钥时，服务会以 600 权限生成 `./data/.secret-key`。升级前可将停服后的数据库和对应密钥一并备份，作为回退旧版本的恢复点。
 
 ---
 
@@ -74,8 +74,8 @@ wechat_content_write { "action": "submit", "mediaId": "..." } # 提交发布
 | `DB_PATH` | 数据库路径，默认 `./data/wechat-mcp.db` |
 | `MCP_HTTP_TOKEN` | HTTP/SSE 模式下的 Bearer 鉴权令牌 |
 | `MCP_HTTP_ALLOW_ANONYMOUS` | 设为 `1` 时允许未设 token 的 http/sse 监听非回环地址（默认拒绝，仅监听 127.0.0.1） |
-| `CORS_ORIGIN` | HTTP/SSE 模式下的来源白名单（逗号分隔） |
-| `DEBUG` | 开启调试日志 |
+| `CORS_ORIGIN` | 浏览器来源白名单，填写完整的 HTTP(S) origin（逗号分隔）。携带 Origin 的请求必须命中白名单，无 Origin 的原生客户端按 Bearer 规则访问 |
+| `LOG_LEVEL` | 日志级别，默认 `INFO`。调试时设为 `DEBUG` |
 
 AppID / AppSecret 获取：微信公众平台 → 开发 → 基本配置。
 
@@ -84,7 +84,8 @@ AppID / AppSecret 获取：微信公众平台 → 开发 → 基本配置。
 ## 远程部署（Streamable HTTP）
 
 ```bash
-MCP_HTTP_TOKEN=$(openssl rand -hex 32) \
+export WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret
+export MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
 CORS_ORIGIN=https://your-client.example \
 npx wechat-official-account-mcp mcp -m http -p 3000
 ```
@@ -93,13 +94,16 @@ npx wechat-official-account-mcp mcp -m http -p 3000
 | --- | --- |
 | `POST /mcp` | MCP 端点（无状态） |
 | `GET /healthz` | 探活，不鉴权 |
+| `POST /upload?filename=cover.jpg&type=image` | 上传永久素材，直接提交文件字节，使用同一 Bearer 令牌 |
+
+本地 stdio 模式支持 `filePath`。HTTP/SSE 工具上传请传入 Base64 编码的 `fileData`。Streamable HTTP 的 MCP 请求体上限为 4 MiB，较大的永久素材可通过 `/upload` 提交。
 
 > ⚠️ **微信 IP 白名单**：公众号 API 要求调用方 IP 在账号后台白名单内，否则报 `40164 invalid ip`。
 > 部署到服务器后，需把该服务器出口 IP 加入「公众号后台 → 开发 → 基本配置 → IP 白名单」。
 
 `--mode sse` 保留但已废弃（被 MCP 规范取代），鉴权与 CORS 行为同 `http`，建议改用 `http`。
 
-也可以直接用 Docker：`docker compose up -d`（见 `docker-compose.yml`）。
+使用 Docker 时，在项目根目录的 `.env` 中设置 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 和 `MCP_HTTP_TOKEN`，再运行 `docker compose up -d`。默认将容器端口映射到宿主机的 `127.0.0.1:3000`。
 systemd + nginx 常驻部署的配置与运维步骤与环境强相关，不入库，保存在本地 `deploy/`。
 
 ---
@@ -107,11 +111,10 @@ systemd + nginx 常驻部署的配置与运维步骤与环境强相关，不入�
 ## 开发
 
 ```bash
-npm install
-npm run dev -- mcp -a <app_id> -s <app_secret>   # 开发模式
-npm run check && npm run lint && npm test         # 静态检查与测试
-npm run verify                                    # 端到端校验（协议层 / 字段映射 / HTTP 鉴权）
-npm run build                                     # 构建到 dist/
+npm ci
+WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret npm run dev -- mcp
+npm run check && npm run lint && npm test
+npm run pack:dry
 ```
 
 **相关文档**：[CHANGELOG](./CHANGELOG.md) · [CLAUDE.md](./CLAUDE.md)（架构与开发规范）· [微信官方文档](https://developers.weixin.qq.com/doc/) · [MCP 规范](https://modelcontextprotocol.io/)
@@ -120,11 +123,11 @@ npm run build                                     # 构建到 dist/
 
 ## 安全
 
-- **凭据加密**：`app_secret` / `access_token` / `encoding_aes_key` 默认 AES 加密落库（`enc:` 前缀）；日志对敏感字段脱敏
+- **凭据加密**：新写入的敏感凭据采用带完整性校验的 `enc:v2:` 格式；可读取旧版数据库中的 `enc:` 字段
 - **HTTP 鉴权**：`--mode http` 下设置 `MCP_HTTP_TOKEN` 后所有 `/mcp` 请求需带 `Authorization: Bearer`；未设置时只监听 `127.0.0.1`，需显式 `MCP_HTTP_ALLOW_ANONYMOUS=1` 才能无鉴权对外
-- **本地文件读取**：`filePath` 上传只接受真实存在的普通文件，拒绝 `..`、隐藏文件/目录（`.env`、`.ssh`、`.secret-key`）与系统目录，符号链接按真实路径判断
-- **CORS**：仅接受 `CORS_ORIGIN` 白名单内的来源，不使用通配符
-- **输入校验**：全部工具经 Zod schema 运行时校验，HTML 内容经 `sanitizeHtmlContent()` 清理
+- **本地文件读取**：stdio 只读取大小在对应素材限制内的普通文件，拒绝 `..`、隐藏文件和系统目录，按真实路径校验符号链接
+- **来源校验**：HTTP/SSE 对白名单外的 Origin 返回 403
+- **输入校验**：工具参数经 Zod 校验，图文内容会过滤 `script`、`iframe`、`embed` 和 `object` 标签
 - **凭据不外泄**：`wechat_auth` 的返回只含 `appId` 与布尔标记，不返回任何密钥或令牌
 
 ---

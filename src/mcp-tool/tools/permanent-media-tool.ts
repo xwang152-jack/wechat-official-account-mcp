@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { WechatToolResult, McpTool } from '../types.js';
 import { WechatApiClient } from '../../wechat/api-client.js';
 import FormData from 'form-data';
-import { validateFilePath, draftArticleSchema } from '../../utils/validation.js';
+import { FILE_SIZE_LIMITS, draftArticleSchema } from '../../utils/validation.js';
 import { jsonResult, failureResult } from '../json-result.js';
 
 // 永久素材工具参数Schema
@@ -91,12 +91,14 @@ async function handlePermanentMediaTool(args: unknown, apiClient: WechatApiClien
         actualFileName = fileName || `media.${type === 'image' ? 'jpg' : type === 'voice' ? 'mp3' : type === 'video' ? 'mp4' : 'jpg'}`;
       } else if (filePath) {
         // 如果提供了文件路径（异步读取）
-        const resolvedPath = validateFilePath(filePath);
-        const { readFile } = await import('fs/promises');
-        mediaBuffer = await readFile(resolvedPath);
-        actualFileName = fileName || resolvedPath.split('/').pop() || 'media';
+        const local = await apiClient.readLocalMedia(filePath, FILE_SIZE_LIMITS[type]);
+        mediaBuffer = local.buffer;
+        actualFileName = fileName || local.fileName;
       } else {
         throw new Error('无效的文件数据');
+      }
+      if (mediaBuffer.length > FILE_SIZE_LIMITS[type]) {
+        throw new Error(`文件大小不能超过 ${FILE_SIZE_LIMITS[type]} 字节`);
       }
 
       const result = await apiClient.post(
@@ -320,7 +322,7 @@ export const permanentMediaTool: McpTool = {
     type: z.enum(['image', 'voice', 'video', 'thumb', 'news']).optional().describe('素材类型：image-图片, voice-语音, video-视频, thumb-缩略图, news-图文素材'),
     mediaId: z.string().optional().describe('媒体文件ID（get、update 和 delete 操作必需）'),
     index: z.number().int().min(0).optional().describe('图文文章索引（update 操作必需）'),
-    filePath: z.string().optional().describe('本地文件路径（非 news 类型 add 操作必需）'),
+    filePath: z.string().optional().describe('stdio 下添加文件时的本地路径；HTTP/SSE 请传 fileData'),
     fileData: z.string().optional().describe('Base64编码的文件数据（非 news 类型 add 操作可选，与filePath二选一）'),
     fileName: z.string().optional().describe('文件名（非 news 类型 add 操作可选）'),
     title: z.string().optional().describe('视频素材的标题（video 类型 add 操作必需）'),

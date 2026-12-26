@@ -3,7 +3,6 @@ import { WechatToolResult, McpTool } from '../types.js';
 import { WechatApiClient } from '../../wechat/api-client.js';
 import FormData from 'form-data';
 import path from 'path';
-import { validateFilePath } from '../../utils/validation.js';
 import { jsonResult } from '../json-result.js';
 
 // 上传图文消息图片参数 Schema
@@ -25,13 +24,13 @@ async function handleUploadImgTool(args: unknown, apiClient: WechatApiClient): P
 
   let fileBuffer: Buffer;
   let actualFileName: string;
+  const fileSizeLimit = 1024 * 1024;
 
   if (filePath) {
     // 从文件路径读取（异步）
-    const resolvedPath = validateFilePath(filePath);
-    const { readFile } = await import('fs/promises');
-    fileBuffer = await readFile(resolvedPath);
-    actualFileName = fileName || path.basename(resolvedPath);
+    const local = await apiClient.readLocalMedia(filePath, fileSizeLimit);
+    fileBuffer = local.buffer;
+    actualFileName = fileName || local.fileName;
   } else if (fileData) {
     // 从 base64 数据读取
     fileBuffer = Buffer.from(fileData, 'base64');
@@ -41,7 +40,7 @@ async function handleUploadImgTool(args: unknown, apiClient: WechatApiClient): P
   }
 
   // 检查文件大小（1MB限制）
-  if (fileBuffer.length > 1024 * 1024) {
+  if (fileBuffer.length > fileSizeLimit) {
     throw new Error('文件大小不能超过1MB');
   }
 
@@ -81,7 +80,7 @@ export const uploadImgTool: McpTool = {
   name: 'wechat_upload_img',
   description: '上传图文消息内所需的图片，不占用素材库限制',
   inputSchema: {
-    filePath: z.string().optional().describe('图片文件路径（与fileData二选一）'),
+    filePath: z.string().optional().describe('stdio 下的本地图片路径；HTTP/SSE 请传 fileData'),
     fileData: z.string().optional().describe('base64编码的图片数据（与filePath二选一）'),
     fileName: z.string().optional().describe('文件名（可选，默认从路径提取或使用image.jpg）')
   },

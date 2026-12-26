@@ -11,7 +11,9 @@ export class AuthManager {
   private storageManager: StorageManager;
   private config: WechatConfig | null = null;
   private tokenInfo: AccessTokenInfo | null = null;
-  private refreshPromise: Promise<AccessTokenInfo> | null = null; // Token 刷新锁
+  private configRevision = 0;
+  private authOperation: Promise<unknown> = Promise.resolve();
+  private pendingToken: Promise<AccessTokenInfo> | undefined;
 
   constructor() {
     this.storageManager = new StorageManager();
@@ -27,7 +29,7 @@ export class AuthManager {
     this.config = await this.storageManager.getConfig();
     
     // 加载 Access Token
-    this.tokenInfo = await this.storageManager.getAccessToken();
+    this.tokenInfo = this.config ? await this.storageManager.getAccessToken() : null;
     
     logger.info('AuthManager initialized');
   }
@@ -36,59 +38,56 @@ export class AuthManager {
    * 设置微信公众号配置
    */
   async setConfig(config: WechatConfig): Promise<void> {
-    this.config = config;
-    await this.storageManager.saveConfig(config);
-    
-    // 配置更新后清除旧的 Access Token
-    this.tokenInfo = null;
-    await this.storageManager.clearAccessToken();
-    
-    logger.info('Wechat config updated');
+    const nextConfig = { ...config };
+    this.pendingToken = undefined;
+    return this.inAuthOrder(async () => {
+      // 先持久化清除旧 token，即使写入配置失败也不会留下配置和 token 不匹配的状态。
+      await this.storageManager.clearAccessToken();
+      this.tokenInfo = null;
+      await this.storageManager.saveConfig(nextConfig);
+      this.config = nextConfig;
+      this.configRevision++;
+      logger.info('Wechat config updated');
+    });
   }
 
   /**
    * 获取微信公众号配置
    */
   async getConfig(): Promise<WechatConfig | null> {
-    if (!this.config) {
-      this.config = await this.storageManager.getConfig();
-    }
     return this.config;
   }
 
   /**
    * 获取有效的 Access Token
-   * 使用缓存和后台刷新策略优化性能
    */
   async getAccessToken(): Promise<AccessTokenInfo> {
-    // 检查是否有有效的 Token (提前5分钟刷新)
-    const REFRESH_BEFORE_EXPIRY = 5 * 60 * 1000; // 5分钟
-
-    if (this.tokenInfo && this.tokenInfo.expiresAt > Date.now() + REFRESH_BEFORE_EXPIRY) {
-      return this.tokenInfo;
-    }
-
-    // 如果正在刷新,等待刷新完成
-    if (this.refreshPromise) {
-      return this.refreshPromise;
-    }
-
-    // 启动后台刷新
-    this.refreshPromise = this.refreshAccessToken();
-
-    try {
-      const tokenInfo = await this.refreshPromise;
-      return tokenInfo;
-    } finally {
-      this.refreshPromise = null;
-    }
+    if (this.pendingToken) return this.pendingToken;
+    const previous = this.tokenInfo;
+    const pending = this.inAuthOrder(async () => {
+      const now = Date.now();
+      if (this.tokenInfo && this.tokenInfo.expiresAt > now &&
+          (this.tokenInfo !== previous || this.tokenInfo.expiresAt > now + 5 * 60 * 1000)) {
+        return this.tokenInfo;
+      }
+      return this.fetchAccessToken();
+    }).finally(() => {
+      if (this.pendingToken === pending) this.pendingToken = undefined;
+    });
+    this.pendingToken = pending;
+    return pending;
   }
 
   /**
    * 刷新 Access Token
    */
   async refreshAccessToken(): Promise<AccessTokenInfo> {
-    if (!this.config) {
+    return this.refreshAccessTokenOnce(this.tokenInfo?.accessToken, this.configRevision);
+  }
+
+  private async fetchAccessToken(): Promise<AccessTokenInfo> {
+    const config = this.config;
+    if (!config) {
       throw new Error('Wechat config not found. Please configure first.');
     }
 
@@ -100,21 +99,24 @@ export class AuthManager {
       const response = useStableToken
         ? await axios.post('https://api.weixin.qq.com/cgi-bin/stable_token', {
             grant_type: 'client_credential',
-            appid: this.config.appId,
-            secret: this.config.appSecret,
+            appid: config.appId,
+            secret: config.appSecret,
             force_refresh: false,
           }, { timeout: 10000 })
         : await axios.get('https://api.weixin.qq.com/cgi-bin/token', {
             params: {
               grant_type: 'client_credential',
-              appid: this.config.appId,
-              secret: this.config.appSecret,
+              appid: config.appId,
+              secret: config.appSecret,
             },
             timeout: 10000,
           });
 
-      if (response.data.errcode) {
-        throw new Error(`Failed to get access token: ${response.data.errmsg} (${response.data.errcode})`);
+      if (typeof response.data?.errcode === 'number' && response.data.errcode !== 0) {
+        const detail = typeof response.data.errmsg === 'string'
+          ? response.data.errmsg.split(config.appSecret).join('[REDACTED]')
+          : 'Wechat API error';
+        throw new Error(`Failed to get access token: ${detail} (${response.data.errcode})`);
       }
 
       // 200 但返回 HTML/网关页时 data 是字符串，errcode 为 undefined；
@@ -129,34 +131,57 @@ export class AuthManager {
 
       const expiresAt = Date.now() + (expires_in * 1000);
 
-      this.tokenInfo = {
+      const tokenInfo = {
         accessToken: access_token,
         expiresIn: expires_in,
         expiresAt,
       };
 
       // 保存到存储
-      await this.storageManager.saveAccessToken(this.tokenInfo);
+      await this.storageManager.saveAccessToken(tokenInfo);
+      this.tokenInfo = tokenInfo;
       
       logger.info('Access token refreshed successfully');
-      return this.tokenInfo;
+      return tokenInfo;
     } catch (error) {
-      logger.error('Failed to refresh access token:', error);
-      throw error;
+      // Axios 错误对象可能包含完整的 token 请求参数。
+      const failure = axios.isAxiosError(error)
+        ? new Error(`Failed to get access token: ${error.response ? `HTTP ${error.response.status}` : error.code ?? 'network error'}`)
+        : error;
+      logger.error('Failed to refresh access token:', failure);
+      throw failure;
     }
   }
 
   /**
-   * 丢弃缓存并强制刷新（token 被微信判定失效时用）。
-   * 复用 getAccessToken 的 refreshPromise 锁，并发请求只刷新一次。
+   * 刷新被拒绝的 token。若排队期间已换过 token，则复用新 token。
    */
-  async refreshAccessTokenOnce(usedToken?: string): Promise<AccessTokenInfo> {
-    // 别的请求已经换过 token 时不再重复刷新，否则旧接口下会把新 token 又顶掉
-    if (usedToken && this.tokenInfo && this.tokenInfo.accessToken !== usedToken) {
-      return this.tokenInfo;
+  async refreshAccessTokenOnce(usedToken?: string, expectedRevision?: number): Promise<AccessTokenInfo> {
+    return this.inAuthOrder(async () => {
+      this.assertConfigRevision(expectedRevision);
+      if (this.tokenInfo && this.tokenInfo.expiresAt > Date.now() &&
+          usedToken !== undefined && this.tokenInfo.accessToken !== usedToken) {
+        return this.tokenInfo;
+      }
+      this.tokenInfo = null;
+      return this.fetchAccessToken();
+    });
+  }
+
+  getConfigRevision(): number {
+    return this.configRevision;
+  }
+
+  private assertConfigRevision(expectedRevision?: number): void {
+    if (expectedRevision !== undefined && expectedRevision !== this.configRevision) {
+      throw new Error('公众号配置已变更，请确认当前公众号后重新发起操作');
     }
-    this.tokenInfo = null;
-    return this.getAccessToken();
+  }
+
+  private inAuthOrder<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.authOperation.then(operation);
+    this.authOperation = result.catch(() => {});
+    return result;
   }
 
   /**
@@ -180,11 +205,15 @@ export class AuthManager {
    * 清除所有认证信息
    */
   async clearAuth(): Promise<void> {
-    this.config = null;
-    this.tokenInfo = null;
-    await this.storageManager.clearConfig();
-    await this.storageManager.clearAccessToken();
-    logger.info('Auth cleared');
+    this.pendingToken = undefined;
+    return this.inAuthOrder(async () => {
+      await this.storageManager.clearAccessToken();
+      this.tokenInfo = null;
+      await this.storageManager.clearConfig();
+      this.config = null;
+      this.configRevision++;
+      logger.info('Auth cleared');
+    });
   }
 
   /**
@@ -198,7 +227,7 @@ export class AuthManager {
    * 释放资源
    */
   async dispose(): Promise<void> {
-    await this.storageManager.close();
+    await this.inAuthOrder(() => this.storageManager.close());
   }
 }
 

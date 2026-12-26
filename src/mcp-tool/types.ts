@@ -64,7 +64,7 @@ export type McpToolHandler = (params: unknown, apiClient: WechatApiClient) => Pr
  * MCP 工具注解
  * 参照 Anthropic connector 审核标准：每个工具必须提供 title，
  * 以及 readOnlyHint / destructiveHint 中适用的那一项。
- * 这些注解决定 Claude 的自动授权行为——只读工具可免逐次确认，破坏性工具必定弹确认。
+ * 供客户端评估工具的读写属性和潜在副作用。
  */
 export interface McpToolAnnotations {
   /** 人类可读的工具标题 */
