@@ -44,4 +44,5 @@ export const SERVER_INSTRUCTIONS = [
   '   `execute_write_action`（写入）执行。',
   '3. 只读工具不会修改任何数据；写入工具会改变公众号上的内容，其中标记为破坏性的操作不可逆。',
   '成功时返回 JSON；失败时返回以 "Error:" 开头的文本。凭据在启动时通过 CLI 参数或环境提供，可用 wechat_auth.get_config 核对当前配置。',
+  '动作返回 48001 表示该公众号没有这个接口的权限，重试没有用；用 execute_read_action 执行 wechat_account.check_capabilities 可一次查清哪些能力可用。',
 ].join('\n');

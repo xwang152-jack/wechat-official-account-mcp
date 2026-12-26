@@ -11,6 +11,45 @@ interface WechatRequestState {
 }
 
 /**
+ * 常见业务错误的处理办法，原文见微信官方「全局错误码」。
+ * 只收录调用方能据以行动的；没收录的错误码保持微信原文，不编造解释。
+ */
+const ERRCODE_HINTS: Record<number, string> = {
+  [-1]: '微信系统繁忙，稍后重试',
+  40001: 'access_token 无效，多为 AppSecret 被重置：自动刷新后仍失败时，请核对 appId 与 appSecret',
+  42001: 'access_token 已过期：自动刷新后仍失败时，请核对 appId 与 appSecret',
+  40007: 'media_id 无效：素材不存在、已过期（临时素材 3 天失效）或类型不符',
+  40013: 'AppID 不正确',
+  40164: '调用方 IP 不在白名单：把运行本服务的机器出口 IP 加入公众平台「基本配置 → IP 白名单」',
+  45001: '文件超过大小限制',
+  45002: '消息内容超过长度限制',
+  45003: '标题超过长度限制',
+  45009: '接口当日调用次数已达上限：次日恢复，或用 wechat_account.clear_api_quota 重置该接口（清零次数有限）',
+  45011: '调用太频繁：降低频率，下一分钟后重试',
+  45015: '超出允许回复的时间窗口：客服消息要在用户互动后 48 小时内发送',
+  45047: '客服接口下行条数超过上限：每位用户 48 小时内最多 5 条',
+  46003: '菜单不存在：还没有创建过菜单',
+  47001: '请求体不是合法的 JSON',
+  43101: '用户拒绝接受或已取消订阅消息',
+  48001: '公众号未获得该接口权限（常见于未认证订阅号）：在公众平台「接口权限」里确认，本服务无法绕过；wechat_account.check_capabilities 可一次查清哪些能力可用',
+  48002: '粉丝关闭了「接收消息」',
+  48004: '接口被封禁：登录 mp.weixin.qq.com 查看详情',
+  48005: '该素材正被自动回复或自定义菜单引用，先解除引用再删除',
+  48006: '调用次数清零的机会已用完',
+  50002: '用户受限：账号可能被冻结或注销',
+};
+
+/** 北京时间的日期（YYYY-MM-DD）。微信按北京时间划分「今天」，datacube 只能查到昨天 */
+export function beijingDate(daysAgo = 0): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(Date.now() - daysAgo * 86400000));
+}
+
+/**
  * 微信公众号 API 客户端
  * 封装微信公众号 API 调用
  */
@@ -93,6 +132,17 @@ export class WechatApiClient {
             .replace(/\?&/, '?');
           return this.httpClient.request(config);
         }
+        // 业务错误是 HTTP 200 + errcode，各方法会把 errmsg 拼进异常：在这里统一附上处理办法
+        const hint = errcode !== undefined && errcode !== 0 ? ERRCODE_HINTS[errcode] : undefined;
+        if (hint) {
+          if (Buffer.isBuffer(data)) {
+            const payload = JSON.parse(data.toString('utf8'));
+            payload.errmsg = `${payload.errmsg ?? ''} —— ${hint}`;
+            response.data = Buffer.from(JSON.stringify(payload));
+          } else {
+            data.errmsg = `${data.errmsg ?? ''} —— ${hint}`;
+          }
+        }
         return response;
       },
       (error) => {
@@ -138,6 +188,16 @@ export class WechatApiClient {
 
   getAuthManager(): AuthManager {
     return this.authManager;
+  }
+
+  /**
+   * 探测一个接口对当前账号是否可用：只读、不重试，返回微信给的 errcode（0 表示可调用）。
+   * 网络层失败（超时、WAF、非 JSON）由拦截器抛出，调用方据此归为「未知」而不是「无权限」。
+   */
+  async probe(method: 'get' | 'post', path: string, data?: unknown): Promise<{ errcode: number; errmsg: string | null }> {
+    const response = await this.httpClient.request({ method, url: path, data });
+    const payload = (response.data ?? {}) as { errcode?: number; errmsg?: string };
+    return { errcode: payload.errcode ?? 0, errmsg: payload.errmsg ?? null };
   }
 
   async readLocalMedia(filePath: string, maxBytes: number): Promise<{ buffer: Buffer; fileName: string; resolvedPath: string }> {
@@ -1155,12 +1215,7 @@ export class WechatApiClient {
    */
   private async postDatacube(name: string, beginDate: string, endDate: string): Promise<any> {
     // 「昨日」按北京时间算：服务器常用 UTC，0:00–8:00 时本地日期还停在昨天
-    const today = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Shanghai',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
+    const today = beijingDate();
     if (endDate >= today) {
       throw new Error(`datacube 接口的 endDate 最晚为昨日（北京时间 ${today}，收到 ${endDate}）`);
     }

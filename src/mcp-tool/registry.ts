@@ -47,6 +47,7 @@ const SPECS: Array<[string, string | null, ActionMode, string, string]> = [
   ['wechat_account', 'clear_quota', 'd', '重置全部接口的每日调用次数（每账号每月仅 10 次清零机会）', ''],
   ['wechat_account', 'clear_api_quota', 'd', '重置指定接口的每日调用次数', 'cgiPath*'],
   ['wechat_account', 'change_openid', 'r', '账号迁移后把旧账号（原始ID gh_ 开头）的 openid 转换为新账号的 openid', 'fromAppId*, openIdList*'],
+  ['wechat_account', 'check_capabilities', 'r', '探测本账号哪些能力可用（草稿、发布、用户、统计等）；未认证账号多数接口无权限，一次查清免得逐个试', ''],
 
   // ── 草稿 ──────────────────────────────────────────────────
   ['wechat_draft', 'add', 'w', '新建草稿，支持图文消息(news)与图片消息(newspic)；正文可直接给 markdown，自动排版并上传图片', 'articles*'],

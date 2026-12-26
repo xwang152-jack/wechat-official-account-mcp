@@ -37,7 +37,10 @@ export async function uploadBodyImage(
     contentType: ext === '.png' ? 'image/png' : 'image/jpeg'
   });
 
-  const response = await apiClient.post('/cgi-bin/media/uploadimg', formData) as { url?: string };
+  const response = await apiClient.post('/cgi-bin/media/uploadimg', formData) as { url?: string; errcode?: number; errmsg?: string };
+  if (response.errcode) {
+    throw new Error(`微信API错误: ${response.errmsg} (${response.errcode})`);
+  }
   if (!response.url) {
     throw new Error('微信未返回正文图片地址');
   }

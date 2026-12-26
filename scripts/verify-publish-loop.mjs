@@ -462,4 +462,129 @@ const jsonOf = (result) => JSON.parse(result.content[0].text);
   console.log('✓ 12. 单操作长尾动作（商品卡片）可以通过 execute_read_action 执行');
 }
 
+// ---------- 13. 微信业务错误带上处理办法 ----------
+{
+  const { WechatApiClient } = await import(path.join(root, 'dist/src/wechat/api-client.js'));
+  // 走真实的拦截器链：只替换最底层的 HTTP 适配器
+  const clientReplying = (payload) => {
+    const client = new WechatApiClient({ getConfigRevision: () => 0, getAccessToken: async () => ({ accessToken: 'T' }) });
+    client.httpClient.defaults.adapter = async (config) => ({ data: payload, status: 200, statusText: 'OK', headers: {}, config });
+    return client;
+  };
+
+  await assert.rejects(
+    () => clientReplying({ errcode: 48001, errmsg: 'api unauthorized' }).get('/cgi-bin/user/get'),
+    (error) => /api unauthorized.*\(48001\)/.test(error.message) && /未获得该接口权限/.test(error.message) && /check_capabilities/.test(error.message),
+    '48001 应说明是账号权限问题并指向自检动作',
+  );
+  await assert.rejects(
+    () => clientReplying({ errcode: 40164, errmsg: 'invalid ip' }).post('/cgi-bin/draft/add', {}),
+    /白名单/, '40164 应提示加入 IP 白名单',
+  );
+  await assert.rejects(
+    () => clientReplying({ errcode: 45009, errmsg: 'reach max api daily quota limit' }).get('/cgi-bin/user/get'),
+    /调用次数/, '45009 应提示调用次数达上限',
+  );
+  // 没有收录的错误码原样透出，不编造解释
+  await assert.rejects(
+    () => clientReplying({ errcode: 47888, errmsg: 'something odd' }).get('/cgi-bin/user/get'),
+    (error) => error.message === 'API Error: something odd (47888)',
+    '未收录的错误码应保持原文',
+  );
+  console.log('✓ 13. 微信业务错误带上处理办法，未收录的错误码保持原文');
+}
+
+// ---------- 14. 权限自检 ----------
+{
+  const { accountMcpTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/account-tool.js'));
+  const denied = { errcode: 48001, errmsg: 'api unauthorized' };
+  const replies = {
+    '/cgi-bin/draft/count': { total_count: 3 },
+    '/cgi-bin/freepublish/batchget': { item: [], total_count: 0, item_count: 0 },
+    '/cgi-bin/material/get_materialcount': { image_count: 1 },
+    '/cgi-bin/user/get': { ...denied, data: { openid: ['oFOLLOWER_SECRET'] } },
+    '/cgi-bin/tags/get': denied,
+    '/cgi-bin/tags/members/getblacklist': denied,
+    '/cgi-bin/menu/get': { errcode: 46003, errmsg: 'menu no exist' },
+    '/cgi-bin/template/get_all_private_template': denied,
+    '/cgi-bin/customservice/getkflist': denied,
+    '/cgi-bin/message/mass/speed/get': { speed: 0, realspeed: 0 },
+    '/datacube/getusersummary': denied,
+  };
+  const probed = [];
+  const report = jsonOf(await accountMcpTool.handler({ action: 'check_capabilities' }, {
+    probe: async (method, path, data) => {
+      probed.push({ method, path, data });
+      // 与 WechatApiClient.probe 的返回一致：成功时微信不带 errcode
+      const reply = replies[path] ?? { errcode: 99999, errmsg: 'unexpected probe' };
+      return { errcode: reply.errcode ?? 0, errmsg: reply.errmsg ?? null };
+    },
+  }));
+
+  assert.deepEqual(
+    report.capabilities.map((capability) => `${capability.label}:${capability.status}`),
+    [
+      '草稿:ok', '发布:ok', '永久素材:ok',
+      '用户管理:unauthorized', '用户标签:unauthorized', '黑名单:unauthorized',
+      '自定义菜单:ok', '模板消息:unauthorized', '客服消息:unauthorized', '群发:ok', '数据统计:unauthorized',
+    ],
+  );
+  assert.equal(report.capabilities.find((capability) => capability.key === 'menu').detail, '尚未创建菜单', '46003 是有权限但没建菜单');
+  assert.deepEqual(report.unauthorized, ['用户管理', '用户标签', '黑名单', '模板消息', '客服消息', '数据统计']);
+  assert.match(report.note, /未认证/, '应提示多半是未认证账号');
+  assert.doesNotMatch(JSON.stringify(report), /oFOLLOWER_SECRET/, '自检结果不应带出粉丝数据');
+
+  // 探测会真实打到用户的公众号上，只能用这一份人工确认过的只读接口清单
+  assert.deepEqual(probed.map((probe) => probe.path), [
+    '/cgi-bin/draft/count',
+    '/cgi-bin/freepublish/batchget',
+    '/cgi-bin/material/get_materialcount',
+    '/cgi-bin/user/get',
+    '/cgi-bin/tags/get',
+    '/cgi-bin/tags/members/getblacklist',
+    '/cgi-bin/menu/get',
+    '/cgi-bin/template/get_all_private_template',
+    '/cgi-bin/customservice/getkflist',
+    '/cgi-bin/message/mass/speed/get',
+    '/datacube/getusersummary',
+  ]);
+  const datacube = probed.find((probe) => probe.path === '/datacube/getusersummary');
+  const beijingYesterday = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date(Date.now() - 86400000));
+  assert.deepEqual(datacube.data, { begin_date: beijingYesterday, end_date: beijingYesterday });
+
+  // 所有接口都报 IP 不在白名单：这是部署问题，不是权限问题
+  const blocked = jsonOf(await accountMcpTool.handler({ action: 'check_capabilities' }, {
+    probe: async () => ({ errcode: 40164, errmsg: 'invalid ip, not in whitelist' }),
+  }));
+  assert.equal(blocked.ipWhitelist, false);
+  assert.match(blocked.note, /白名单/);
+
+  // 网络层失败不能被当成「无权限」
+  const flaky = jsonOf(await accountMcpTool.handler({ action: 'check_capabilities' }, {
+    probe: async () => { throw new Error('timeout of 30000ms exceeded'); },
+  }));
+  assert.ok(flaky.capabilities.every((capability) => capability.status === 'unknown'));
+  assert.equal(flaky.capabilities[0].detail, 'timeout of 30000ms exceeded');
+  console.log('✓ 14. 权限自检：区分可用 / 无权限 / IP 白名单 / 网络失败');
+}
+
+// ---------- 15. 正文图片上传失败时带出微信的错误 ----------
+{
+  await assert.rejects(
+    () => draftMcpTool.handler({
+      action: 'add',
+      articles: [{ title: 'T', markdown: `![x](${DATA_URI})`, thumbMediaId: 'THUMB' }],
+    }, {
+      post: async (url) => (url === '/cgi-bin/media/uploadimg'
+        ? { errcode: 45001, errmsg: 'media size out of limit' }
+        : { media_id: 'DRAFT_ID' }),
+    }),
+    (error) => /45001/.test(error.message) && /media size out of limit/.test(error.message),
+    '上传失败应带出微信的错误码和原文',
+  );
+  console.log('✓ 15. 正文图片上传失败时带出微信的错误码与原文');
+}
+
 console.log('\n全部检查通过。');
