@@ -1,5 +1,17 @@
 # Changelog
 
+## v3.1.0 (2026-12-26)
+
+### 新增
+
+- 读取素材可以直接看到图片：`wechat_permanent_media.get` 和 `wechat_media_upload.get` 对 jpeg/png/gif/webp 图片返回 MCP image 内容。按文件头识别真实格式，超过 3.5 MiB（Base64 后约 5 MiB）或语音、bmp 等无法内联的内容如实标记为不支持，不再伪装成功。临时视频素材返回下载地址。
+
+### 改进
+
+- Access Token 默认改用微信官方推荐的稳定版接口（`/cgi-bin/stable_token`），本机与服务器共用同一公众号时不会互相顶掉旧令牌。需要回到旧接口时设 `WECHAT_STABLE_TOKEN=false`。
+- 令牌被微信判定失效时，若稳定版普通模式仍发回同一个坏令牌，会强制刷新一次再重试。
+- 移除从未被读取的 `media` / `permanent_media` / `drafts` / `publishes` 四张旧表及相关写入（已有数据库中的旧表原样保留，不影响回退）。
+
 ## v3.0.0 (2026-12-26)
 
 ### 升级须知

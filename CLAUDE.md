@@ -148,10 +148,8 @@ export const toolName: McpTool = {
 SQLite database at `./data/wechat-mcp.db` with tables:
 - `config` - App credentials with encrypted secrets
 - `access_tokens` - Token cache with expiry tracking
-- `media` - Temporary media tracking
-- `permanent_media` - Permanent material library
-- `drafts` - Draft content storage
-- `publishes` - Publication records
+
+Older databases may still contain unused `media`, `permanent_media`, `drafts`, `publishes` tables from previous versions; they are left untouched and no longer created or written.
 
 ## Tool Architecture
 
@@ -202,7 +200,7 @@ Rules when changing this:
 - `CORS_ORIGIN` - Comma-separated CORS whitelist for the HTTP and SSE transports (e.g., `https://domain1.com,https://domain2.com`)
 - `WECHAT_MCP_SECRET_KEY` - AES encryption key override (otherwise `data/.secret-key` is auto-generated)
 - `WECHAT_MCP_SECRET_KEY_FILE` - Path to a file containing the encryption key
-- `WECHAT_STABLE_TOKEN` - `true`/`1` to use `/cgi-bin/stable_token` instead of the legacy token endpoint
+- `WECHAT_STABLE_TOKEN` - stable token endpoint (`/cgi-bin/stable_token`) is the default; set `false`/`0` to use the legacy endpoint
 - `DB_PATH` - Custom database path (default: `./data/wechat-mcp.db`)
 
 ## Common Patterns

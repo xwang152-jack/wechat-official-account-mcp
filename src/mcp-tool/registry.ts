@@ -66,13 +66,13 @@ const SPECS: Array<[string, string | null, ActionMode, string, string]> = [
 
   // ── 素材 ──────────────────────────────────────────────────
   ['wechat_permanent_media', 'add', 'w', '新增永久素材（图片/语音/视频/图文）', 'type*, filePath|fileData|articles, fileName?, title?, introduction?'],
-  ['wechat_permanent_media', 'get', 'r', '获取永久素材详情', 'mediaId*'],
+  ['wechat_permanent_media', 'get', 'r', '获取永久素材详情（图片直接以图片内容返回，可看到图）', 'mediaId*'],
   ['wechat_permanent_media', 'list', 'r', '分类型获取永久素材列表', 'type*, offset?, count?'],
   ['wechat_permanent_media', 'count', 'r', '获取永久素材总数，用于判断配额占用', ''],
   ['wechat_permanent_media', 'update', 'd', '按索引更新永久图文素材中的指定文章（旧版接口，官方将下线；新流程用 wechat_draft.update）', 'mediaId*, index*, articles*'],
   ['wechat_permanent_media', 'delete', 'd', '删除永久素材', 'mediaId*'],
   ['wechat_media_upload', 'upload', 'w', '上传临时素材（图片/语音/视频/缩略图），3 天后失效', 'type*, filePath|fileData, fileName?, title?, introduction?'],
-  ['wechat_media_upload', 'get', 'r', '获取临时素材', 'mediaId*'],
+  ['wechat_media_upload', 'get', 'r', '获取临时素材（图片直接以图片内容返回，视频返回下载地址）', 'mediaId*'],
   ['wechat_upload_img', null, 'w', '上传图文正文里的图片并返回图片地址（外链图片会被微信过滤；不占素材库配额）', 'filePath|fileData, fileName?'],
 
   // ── 用户与标签 ────────────────────────────────────────────

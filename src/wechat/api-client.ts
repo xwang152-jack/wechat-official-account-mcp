@@ -5,6 +5,20 @@ import { AuthManager } from '../auth/auth-manager.js';
 import { logger } from '../utils/logger.js';
 import { readLocalFile } from '../utils/validation.js';
 
+/** 下载到的二进制素材：图片、语音或缩略图 */
+export interface MaterialFile {
+  binary: true;
+  buffer: Buffer;
+  contentType: string;
+}
+
+/** 素材下载结果：要么是二进制文件，要么是微信返回的 JSON（图文、视频、错误信息等） */
+export type MaterialDownload = Record<string, any> | MaterialFile;
+
+export function isMaterialFile(download: MaterialDownload): download is MaterialFile {
+  return (download as MaterialFile).binary === true;
+}
+
 interface WechatRequestState {
   _authRevision?: number;
   _tokenRetried?: boolean;
@@ -259,22 +273,43 @@ export class WechatApiClient {
   }
 
   /**
-   * 获取临时素材
+   * 获取临时素材：图片/语音返回文件本身，视频返回带下载地址的 JSON，3 天后失效
    */
-  async getMedia(mediaId: string): Promise<Buffer> {
-    try {
-      const response = await this.httpClient.get(
-        `/cgi-bin/media/get?media_id=${mediaId}`,
-        {
-          responseType: 'arraybuffer',
-        }
-      );
+  async getMedia(mediaId: string): Promise<MaterialDownload> {
+    return this.downloadMaterial(`/cgi-bin/media/get?media_id=${encodeURIComponent(mediaId)}`, undefined, 'get');
+  }
 
-      return Buffer.from(response.data);
-    } catch (error) {
-      logger.error('Failed to get media:', (error as any)?.message ?? String(error));
-      throw error;
+  /**
+   * 下载素材。图片/语音/缩略图返回二进制内容，图文/视频返回 JSON。
+   * 用 arraybuffer 接收并按 Content-Type 与内容判断，不把二进制当 JSON 解析；
+   * 微信的错误响应同样是 JSON，在这里直接抛出。
+   */
+  private async downloadMaterial(
+    path: string,
+    data: unknown,
+    method: 'get' | 'post' = 'post',
+  ): Promise<MaterialDownload> {
+    const response = method === 'get'
+      ? await this.httpClient.get(path, { responseType: 'arraybuffer' })
+      : await this.httpClient.post(path, data, { responseType: 'arraybuffer' });
+    const buffer = Buffer.from(response.data as ArrayBuffer);
+    const text = buffer.toString('utf8');
+    const contentType = String(response.headers?.['content-type'] ?? '');
+
+    if (contentType.includes('json') || /^\s*\{/.test(text)) {
+      let parsed: Record<string, any>;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error(`Get material failed: ${method.toUpperCase()} ${path.split('?')[0]} returned invalid JSON`);
+      }
+      if (parsed.errcode && parsed.errcode !== 0) {
+        throw new Error(`Get material failed: ${parsed.errmsg} (${parsed.errcode})`);
+      }
+      return parsed;
     }
+
+    return { binary: true, buffer, contentType };
   }
 
   /**
@@ -1179,32 +1214,10 @@ export class WechatApiClient {
   }
 
   /**
-   * 获取永久素材：图片/语音/缩略图返回二进制内容，图文/视频返回 JSON。
-   * 用 arraybuffer 接收并按 Content-Type 判断，不把二进制当 JSON 解析。
+   * 获取永久素材：图片/语音/缩略图返回二进制内容，图文/视频返回 JSON
    */
-  async getPermanentMaterial(mediaId: string): Promise<Record<string, any> | { binary: true }> {
-    const response = await this.httpClient.post(
-      '/cgi-bin/material/get_material',
-      { media_id: mediaId },
-      { responseType: 'arraybuffer' },
-    );
-    const contentType = String(response.headers?.['content-type'] ?? '');
-    const text = Buffer.from(response.data as ArrayBuffer).toString('utf8');
-
-    if (contentType.includes('json') || /^\s*\{/.test(text)) {
-      let parsed: Record<string, any>;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        throw new Error('Get material failed: POST /cgi-bin/material/get_material returned invalid JSON');
-      }
-      if (parsed.errcode && parsed.errcode !== 0) {
-        throw new Error(`Get material failed: ${parsed.errmsg} (${parsed.errcode})`);
-      }
-      return parsed;
-    }
-
-    return { binary: true };
+  async getPermanentMaterial(mediaId: string): Promise<MaterialDownload> {
+    return this.downloadMaterial('/cgi-bin/material/get_material', { media_id: mediaId });
   }
 
   // ==================== 数据统计 API ====================

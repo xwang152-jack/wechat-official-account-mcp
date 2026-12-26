@@ -1,9 +1,9 @@
-import { WechatApiClient } from '../../wechat/api-client.js';
+import { WechatApiClient, isMaterialFile } from '../../wechat/api-client.js';
 import { WechatToolResult, McpTool } from '../types.js';
 import { z } from 'zod';
 import FormData from 'form-data';
 import { mediaIdSchema, FILE_SIZE_LIMITS } from '../../utils/validation.js';
-import { jsonResult, failureResult } from '../json-result.js';
+import { jsonResult, imageResult } from '../json-result.js';
 
 // 媒体上传工具参数Schema
 const mediaUploadToolSchema = z.object({
@@ -73,15 +73,6 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
         formData
       ) as any;
 
-      // 保存到本地存储
-      const storageManager = apiClient.getAuthManager().getStorageManager();
-      await storageManager.saveMedia({
-        mediaId: result.media_id,
-        type: result.type as 'image' | 'voice' | 'video' | 'thumb',
-        createdAt: result.created_at * 1000,
-        url: uploadFileName
-      });
-
       return jsonResult({
         action: 'upload',
         mediaId: result.media_id,
@@ -93,12 +84,21 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
     }
 
     case 'get': {
-      // 该接口返回二进制流，工具通道只能回传文本，不能假装下载成功
-      return failureResult('临时素材下载返回二进制流，当前工具通道不支持', {
+      if (!mediaId) {
+        throw new Error('获取临时素材需要 mediaId');
+      }
+
+      const result = await apiClient.getMedia(mediaId);
+      // 图片以 MCP image 返回；语音等二进制没有对应的 MCP 内容类型，如实标记为不支持
+      if (isMaterialFile(result)) {
+        return imageResult({ action: 'get', mediaId }, result);
+      }
+      // 临时视频素材微信返回的是下载地址
+      return jsonResult({
         action: 'get',
-        mediaId: mediaId ?? null,
-        supported: false,
-        reason: '临时素材 3 天后失效，长期使用请改用永久素材',
+        mediaId,
+        type: 'video',
+        videoUrl: result.video_url ?? null,
       });
     }
 
@@ -114,12 +114,12 @@ export const mediaUploadTool: McpTool = {
   name: 'wechat_media_upload',
   description: '上传和管理微信公众号临时素材（图片、语音、视频、缩略图）',
   inputSchema: {
-    action: z.enum(['upload', 'get']).describe('操作类型：upload-上传素材, get-获取素材'),
+    action: z.enum(['upload', 'get']).describe('操作类型：upload-上传素材, get-获取素材（图片直接以图片内容返回，视频返回下载地址）'),
     type: z.enum(['image', 'voice', 'video', 'thumb']).optional().describe('素材类型：image-图片, voice-语音, video-视频, thumb-缩略图'),
     filePath: z.string().optional().describe('stdio 下的本地文件路径；HTTP/SSE 请传 fileData'),
     fileData: z.string().optional().describe('Base64编码的文件数据（upload操作可选，与filePath二选一）'),
     fileName: z.string().optional().describe('文件名（upload操作可选）'),
-    mediaId: z.string().optional().describe('媒体文件ID（get操作必需）'),
+    mediaId: z.string().optional().describe('临时素材的 media_id（get 时必需；3 天后失效）'),
     title: z.string().optional().describe('视频素材的标题（video类型upload操作可选）'),
     introduction: z.string().optional().describe('视频素材的描述（video类型upload操作可选）')
   },

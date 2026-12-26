@@ -587,4 +587,111 @@ const jsonOf = (result) => JSON.parse(result.content[0].text);
   console.log('✓ 15. 正文图片上传失败时带出微信的错误码与原文');
 }
 
+// ---------- 16. 读取图片素材：以 MCP image 返回，调用方能直接看到图 ----------
+{
+  const { WechatApiClient } = await import(path.join(root, 'dist/src/wechat/api-client.js'));
+  const { permanentMediaTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/permanent-media-tool.js'));
+  const { mediaUploadTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/media-upload-tool.js'));
+
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('jpeg-bytes')]);
+  const got = await permanentMediaTool.handler({ action: 'get', mediaId: 'IMG' }, {
+    getPermanentMaterial: async () => ({ binary: true, buffer: JPEG, contentType: 'image/jpeg' }),
+  });
+  assert.deepEqual(JSON.parse(got.content[0].text), {
+    action: 'get', mediaId: 'IMG', type: 'image', mimeType: 'image/jpeg', size: JPEG.length,
+  });
+  assert.equal(got.content[1].type, 'image');
+  assert.equal(got.content[1].mimeType, 'image/jpeg');
+  assert.ok(Buffer.from(got.content[1].data, 'base64').equals(JPEG), '图片字节应原样以 Base64 返回');
+
+  // 微信没给 Content-Type 时按文件头判断
+  const temp = await mediaUploadTool.handler({ action: 'get', mediaId: 'TMP' }, {
+    getMedia: async () => ({ binary: true, buffer: PNG, contentType: '' }),
+  });
+  assert.equal(temp.content[1].mimeType, 'image/png');
+  assert.ok(Buffer.from(temp.content[1].data, 'base64').equals(PNG));
+
+  // 语音等二进制没有对应的 MCP 内容类型：如实标记为不支持，不能看起来像成功
+  const voice = await mediaUploadTool.handler({ action: 'get', mediaId: 'V' }, {
+    getMedia: async () => ({ binary: true, buffer: Buffer.from('audio-bytes'), contentType: 'audio/amr' }),
+  });
+  assert.equal(voice.isError, true);
+  assert.equal(JSON.parse(voice.content[0].text).supported, false);
+
+  // 临时视频素材微信返回的是 JSON（下载地址），原样给出
+  const video = jsonOf(await mediaUploadTool.handler({ action: 'get', mediaId: 'VID' }, {
+    getMedia: async () => ({ video_url: 'https://mmbiz.qpic.cn/v.mp4' }),
+  }));
+  assert.equal(video.videoUrl, 'https://mmbiz.qpic.cn/v.mp4');
+
+  // 真实客户端：二进制带着 Content-Type 返回，JSON 错误照常抛出
+  const client = new WechatApiClient({ getConfigRevision: () => 0, getAccessToken: async () => ({ accessToken: 'T' }) });
+  client.httpClient.defaults.adapter = async (config) => ({
+    data: JPEG, status: 200, statusText: 'OK', headers: { 'content-type': 'image/jpeg' }, config,
+  });
+  const binary = await client.getPermanentMaterial('M');
+  assert.ok(binary.buffer.equals(JPEG));
+  assert.equal(binary.contentType, 'image/jpeg');
+
+  client.httpClient.defaults.adapter = async (config) => ({
+    data: Buffer.from(JSON.stringify({ errcode: 40007, errmsg: 'invalid media_id' })),
+    status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, config,
+  });
+  await assert.rejects(() => client.getMedia('MISSING'), /40007/, '不存在的素材应带出微信的错误码');
+  console.log('✓ 16. 读取图片素材以 MCP image 返回；语音标记不支持；视频给出下载地址');
+}
+
+// ---------- 17. 默认使用稳定版 token，被拒绝时强制换新 ----------
+{
+  const { default: axios } = await import('axios');
+  const { AuthManager } = await import(path.join(root, 'dist/src/auth/auth-manager.js'));
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(tmpdir(), 'wechat-mcp-token-'));
+  const previousEnv = Object.fromEntries(['DB_PATH', 'WECHAT_MCP_SECRET_KEY', 'WECHAT_STABLE_TOKEN'].map((key) => [key, process.env[key]]));
+  const originalPost = axios.post;
+  const originalGet = axios.get;
+  process.env.DB_PATH = path.join(dir, 'test.db');
+  process.env.WECHAT_MCP_SECRET_KEY = 'test-only-key';
+  try {
+    const posts = [];
+    axios.post = async (url, body) => {
+      posts.push({ url, body });
+      return { data: { access_token: body.force_refresh ? 'FRESH' : 'STABLE', expires_in: 7200 } };
+    };
+    axios.get = async (url) => { posts.push({ url }); return { data: { access_token: 'LEGACY', expires_in: 7200 } }; };
+
+    // 不设置环境变量：官方推荐稳定版接口，多实例之间不会互相顶掉 token
+    delete process.env.WECHAT_STABLE_TOKEN;
+    const manager = new AuthManager();
+    await manager.initialize();
+    await manager.setConfig({ appId: 'wx1234567890abcdef', appSecret: '0123456789abcdef0123456789abcdef' });
+    assert.equal((await manager.getAccessToken()).accessToken, 'STABLE');
+    assert.match(posts.at(-1).url, /stable_token$/);
+
+    // 缓存的 token 被微信拒绝，但普通模式又发回同一个：必须强制刷新，否则会一直卡在同一个坏 token 上
+    const replaced = await manager.refreshAccessTokenOnce('STABLE');
+    assert.equal(replaced.accessToken, 'FRESH');
+    assert.equal(posts.at(-1).body.force_refresh, true);
+
+    // 显式关闭才走旧接口
+    process.env.WECHAT_STABLE_TOKEN = 'false';
+    const legacy = new AuthManager();
+    await legacy.initialize();
+    await legacy.setConfig({ appId: 'wx1234567890abcdef', appSecret: '0123456789abcdef0123456789abcdef' });
+    assert.equal((await legacy.getAccessToken()).accessToken, 'LEGACY');
+    assert.match(posts.at(-1).url, /cgi-bin\/token$/);
+    await legacy.dispose();
+    await manager.dispose();
+  } finally {
+    axios.post = originalPost;
+    axios.get = originalGet;
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+  console.log('✓ 17. 默认使用稳定版 token；被拒绝的 token 会被强制换新');
+}
+
 console.log('\n全部检查通过。');

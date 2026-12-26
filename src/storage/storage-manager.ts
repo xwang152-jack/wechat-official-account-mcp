@@ -4,7 +4,7 @@ import path from 'path';
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import CryptoJS from 'crypto-js';
-import { WechatConfig, AccessTokenInfo, MediaInfo } from '../mcp-tool/types.js';
+import { WechatConfig, AccessTokenInfo } from '../mcp-tool/types.js';
 import { logger } from '../utils/logger.js';
 
 const deriveKey = promisify<string, Buffer, number, Buffer>(scrypt);
@@ -49,7 +49,10 @@ function loadOrCreateSecretKey(dbPath: string): string {
 
 /**
  * 存储管理器
- * 使用 SQLite 数据库存储配置、令牌和素材信息
+ * 使用 SQLite 数据库存储公众号配置与令牌缓存
+ *
+ * 旧版本还建过 media / permanent_media / drafts / publishes 四张表，但从未被读取；
+ * 新库不再创建它们，已有库里的同名旧表原样保留（不删数据，回退旧版本也不受影响）。
  */
 export class StorageManager {
   private db: DatabaseSync | null = null;
@@ -117,45 +120,8 @@ export class StorageManager {
         created_at INTEGER NOT NULL
       );
 
-      CREATE TABLE IF NOT EXISTS media (
-        media_id TEXT PRIMARY KEY,
-        type TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        url TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS permanent_media (
-        media_id TEXT PRIMARY KEY,
-        type TEXT NOT NULL,
-        name TEXT,
-        created_at INTEGER NOT NULL,
-        update_time INTEGER,
-        url TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS drafts (
-        media_id TEXT PRIMARY KEY,
-        content TEXT NOT NULL,
-        update_time INTEGER NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS publishes (
-        publish_id TEXT PRIMARY KEY,
-        msg_data_id TEXT NOT NULL,
-        idx INTEGER,
-        article_url TEXT,
-        content TEXT,
-        publish_time INTEGER NOT NULL,
-        publish_status INTEGER NOT NULL
-      );
-
       CREATE INDEX IF NOT EXISTS idx_access_tokens_expires_at ON access_tokens(expires_at);
       CREATE INDEX IF NOT EXISTS idx_access_tokens_created_at ON access_tokens(created_at);
-      CREATE INDEX IF NOT EXISTS idx_media_created_at ON media(created_at);
-      CREATE INDEX IF NOT EXISTS idx_permanent_media_created_at ON permanent_media(created_at);
-      CREATE INDEX IF NOT EXISTS idx_drafts_update_time ON drafts(update_time);
-      CREATE INDEX IF NOT EXISTS idx_publishes_publish_time ON publishes(publish_time);
-      CREATE INDEX IF NOT EXISTS idx_publishes_status ON publishes(publish_status);
     `);
   }
 
@@ -293,60 +259,6 @@ export class StorageManager {
    */
   async clearAccessToken(): Promise<void> {
     this.database.exec('DELETE FROM access_tokens');
-  }
-
-  /**
-   * 保存素材信息
-   */
-  async saveMedia(media: MediaInfo): Promise<void> {
-    this.database.prepare(
-      'INSERT OR REPLACE INTO media (media_id, type, created_at, url) VALUES (?, ?, ?, ?)',
-    ).run(media.mediaId, media.type, media.createdAt, media.url || null);
-  }
-
-  /**
-   * 获取素材信息
-   */
-  async getMedia(mediaId: string): Promise<MediaInfo | null> {
-    const row = this.database.prepare('SELECT * FROM media WHERE media_id = ?').get(mediaId) as {
-      media_id: string;
-      type: string;
-      created_at: number;
-      url?: string;
-    } | undefined;
-
-    if (!row) return null;
-
-    return {
-      mediaId: row.media_id,
-      type: row.type as 'image' | 'voice' | 'video' | 'thumb',
-      createdAt: row.created_at,
-      url: row.url,
-    };
-  }
-
-  /**
-   * 列出素材
-   */
-  async listMedia(type?: string): Promise<MediaInfo[]> {
-    const query = type 
-      ? 'SELECT * FROM media WHERE type = ? ORDER BY created_at DESC'
-      : 'SELECT * FROM media ORDER BY created_at DESC';
-    const params = type ? [type] : [];
-    
-    const rows = this.database.prepare(query).all(...params) as Array<{
-      media_id: string;
-      type: string;
-      created_at: number;
-      url?: string;
-    }>;
-
-    return rows.map(row => ({
-      mediaId: row.media_id,
-      type: row.type as 'image' | 'voice' | 'video' | 'thumb',
-      createdAt: row.created_at,
-      url: row.url,
-    }));
   }
 
   /**

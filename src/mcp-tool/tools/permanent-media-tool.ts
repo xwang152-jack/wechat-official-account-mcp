@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { WechatToolResult, McpTool } from '../types.js';
-import { WechatApiClient } from '../../wechat/api-client.js';
+import { WechatApiClient, isMaterialFile } from '../../wechat/api-client.js';
 import FormData from 'form-data';
 import { FILE_SIZE_LIMITS, draftArticleSchema } from '../../utils/validation.js';
-import { jsonResult, failureResult } from '../json-result.js';
+import { jsonResult, imageResult } from '../json-result.js';
 
 // 永久素材工具参数Schema
 const permanentMediaToolSchema = z.object({
@@ -165,15 +165,11 @@ async function handlePermanentMediaTool(args: unknown, apiClient: WechatApiClien
         throw new Error('素材ID不能为空');
       }
 
-      const result: any = await apiClient.getPermanentMaterial(mediaId);
+      const result = await apiClient.getPermanentMaterial(mediaId);
 
-      // 文档：图片/语音/缩略图直接返回素材二进制内容，只能如实说明工具通道不传文件
-      if (result.binary) {
-        return failureResult('图片/语音/缩略图类永久素材返回二进制流，当前工具通道不返回文件内容', {
-          action: 'get',
-          mediaId,
-          supported: false,
-        });
+      // 图片/语音/缩略图直接返回二进制内容：图片以 MCP image 交给调用方，其余如实说明不支持
+      if (isMaterialFile(result)) {
+        return imageResult({ action: 'get', mediaId }, result);
       }
 
       // 图文素材
@@ -318,9 +314,9 @@ export const permanentMediaTool: McpTool = {
     '管理微信公众号永久素材，支持添加、更新、获取、删除、列表和统计操作。' +
     '注意：type=news 的 add 与 update 走旧的图文素材接口，官方将下线；新流程请用 wechat_draft 的 add/update。',
   inputSchema: {
-    action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count']).describe('操作类型：add-添加素材, update-更新永久图文素材, get-获取素材, delete-删除素材, list-获取素材列表, count-获取素材总数'),
+    action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count']).describe('操作类型：add-添加素材, update-更新永久图文素材, get-获取素材（图片直接以图片内容返回）, delete-删除素材, list-获取素材列表, count-获取素材总数'),
     type: z.enum(['image', 'voice', 'video', 'thumb', 'news']).optional().describe('素材类型：image-图片, voice-语音, video-视频, thumb-缩略图, news-图文素材'),
-    mediaId: z.string().optional().describe('媒体文件ID（get、update 和 delete 操作必需）'),
+    mediaId: z.string().optional().describe('永久素材的 media_id（get、update、delete 时必需）'),
     index: z.number().int().min(0).optional().describe('图文文章索引（update 操作必需）'),
     filePath: z.string().optional().describe('stdio 下添加文件时的本地路径；HTTP/SSE 请传 fileData'),
     fileData: z.string().optional().describe('Base64编码的文件数据（非 news 类型 add 操作可选，与filePath二选一）'),

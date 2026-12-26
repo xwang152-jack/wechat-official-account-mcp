@@ -152,6 +152,18 @@ export function isValidMediaType(mimeType: string): boolean {
   return (ALLOWED_MEDIA_TYPES as readonly string[]).includes(mimeType);
 }
 
+/** 按文件头判断图片格式；不是图片返回 null */
+export function detectImageMimeType(buffer: Buffer): string | null {
+  const startsWith = (bytes: number[]) => bytes.every((byte, index) => buffer[index] === byte);
+  if (startsWith([0x89, 0x50, 0x4e, 0x47])) return 'image/png';
+  if (startsWith([0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (startsWith([0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+  // webp 的文件头是 RIFF，第 8–11 字节才是 WEBP
+  if (startsWith([0x52, 0x49, 0x46, 0x46]) && buffer.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  if (startsWith([0x42, 0x4d])) return 'image/bmp';
+  return null;
+}
+
 /**
  * 验证文件大小
  */
