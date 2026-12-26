@@ -1,11 +1,21 @@
 # Changelog
 
-## 未发布
+## v3.0.0 (2026-12-26)
 
-- HTTP/SSE 拒绝白名单外的 Origin，SSE 在解析消息前鉴权并支持关闭活动流。CLI 对无效模式、端口和监听失败返回非零退出码。
-- HTTP/SSE 素材上传使用 `fileData` 或 HTTP `/upload`。stdio 的 `filePath` 读取受素材大小限制。
-- 账号切换与 token 刷新按顺序执行，拒绝跨账号重试。新写入的凭据使用 AES-256-GCM，兼容读取旧密文。
-- 最低 Node.js 版本升至 22.13。迁移到内置 `node:sqlite` 并兼容现有数据库，升级 Zod。新增 CI，`npm test` 默认包含三种传输验证。
+### 升级须知
+
+- 运行时支持 Node.js 22.13 及后续 22.x，或 Node.js 24+。
+- HTTP/SSE 上传用 Base64 编码的 `fileData`，永久素材也可通过 HTTP `/upload` 上传。`filePath` 适用于本地 stdio，并受素材大小限制。
+- 携带 `Origin` 的 HTTP/SSE 请求必须命中 `CORS_ORIGIN` 白名单。
+- 现有 SQLite 数据库可直接读取。新写入的凭据采用 AES-256-GCM。如需回退旧版本，请在升级前备份数据库及配套密钥。
+
+### 安全与可靠性
+
+- SSE 在解析消息前鉴权，关闭服务时会结束活动连接。
+- CLI 在模式或端口无效，以及监听失败时返回非零退出状态。
+- 账号切换与令牌刷新按顺序执行，拒绝跨账号重试。
+- 改用 Node.js 内置 SQLite，升级 Zod 及相关依赖，并简化容器构建。
+- 新增 GitHub Actions CI，覆盖 Node.js 22、24、26、三种 MCP 传输和 npm 安装包验证。
 
 ## v2.3.1 (2026-12-10)
 
