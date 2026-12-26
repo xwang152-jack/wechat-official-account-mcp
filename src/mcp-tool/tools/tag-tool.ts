@@ -35,9 +35,9 @@ export const tagMcpTool: McpTool = {
       'batch_tagging',
       'batch_untagging',
       'get_tag_users'
-    ]),
-    tagName: tagNameSchema.optional(),
-    tagId: tagIdSchema.optional(),
+    ]).describe('操作类型：create(创建), get_list(全部标签), get_tag_users(标签下粉丝), update(改名), delete(删除), batch_tagging(打标签), batch_untagging(取消标签)'),
+    tagName: tagNameSchema.optional().describe('标签名称，不超过 30 字（create、update 时必需）'),
+    tagId: tagIdSchema.optional().describe('标签 ID（update、delete、batch_tagging、batch_untagging、get_tag_users 时必需）'),
     openIdList: z.array(z.string().min(1, 'OpenID不能为空')).max(50).optional()
       .describe('用户 OpenID 列表（批量打/取消标签时必填，一次最多 50 个）'),
     nextOpenId: z.string().optional().describe('分页游标：首次不填，下一页传上一页返回的 nextOpenId'),

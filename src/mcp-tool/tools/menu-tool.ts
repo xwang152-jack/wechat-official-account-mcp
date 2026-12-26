@@ -17,8 +17,11 @@ export const menuMcpTool: McpTool = {
       'delete_conditional',
       'get_selfmenu_info'
     ]),
-    menuData: z.record(z.string(), z.unknown()).optional(),
-    menuId: menuIdSchema.optional(),
+    menuData: z.record(z.string(), z.unknown()).optional().describe(
+      '微信官方格式的菜单 JSON，例如 { "button": [{ "type": "view", "name": "官网", "url": "https://…" }, { "name": "更多", "sub_button": [ … ] }] }；' +
+      'add_conditional 还需要 matchrule（按标签、性别、地区等匹配）。create 会整份替换现有菜单',
+    ),
+    menuId: menuIdSchema.optional().describe('个性化菜单的 menuid（delete_conditional 时必需）'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = parseMenuParams(params);

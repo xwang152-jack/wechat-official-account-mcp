@@ -17,7 +17,7 @@ export const blacklistMcpTool: McpTool = {
   name: 'wechat_blacklist',
   description: '微信公众号黑名单管理工具。查看黑名单列表、拉黑/取消拉黑用户。被拉黑的用户无法收到公众号消息。',
   inputSchema: {
-    action: z.enum(['get_list', 'block', 'unblock']),
+    action: z.enum(['get_list', 'block', 'unblock']).describe('操作类型：get_list(黑名单列表), block(拉黑), unblock(取消拉黑)'),
     openIdList: blacklistOpenIdsSchema.optional().describe('用户OpenID列表（block/unblock时必填，最多20个）'),
     beginOpenId: z.string().optional().describe('分页起始OpenID'),
     nextOpenId: z.string().optional().describe('上一页返回的 nextOpenId（与 beginOpenId 等价，任填其一）'),

@@ -21,7 +21,7 @@ export const commentMcpTool: McpTool = {
   name: 'wechat_comment',
   description: '微信公众号评论管理工具。管理已群发文章的评论，包括打开/关闭评论、查看评论列表、精选/删除/回复评论。',
   inputSchema: {
-    action: z.enum(['open', 'close', 'list', 'mark_elect', 'unmark_elect', 'delete', 'reply', 'delete_reply']),
+    action: z.enum(['open', 'close', 'list', 'mark_elect', 'unmark_elect', 'delete', 'reply', 'delete_reply']).describe('操作类型：list(评论列表), open(打开评论), close(关闭评论), mark_elect(精选), unmark_elect(取消精选), reply(回复), delete(删除评论), delete_reply(删除回复)'),
     msgDataId: z.union([z.number(), z.string().min(1)]).transform(Number)
       .describe('群发消息的数据ID（submit 返回的字符串可直接传入）'),
     index: z.number().default(0).describe('多图文中的文章索引'),

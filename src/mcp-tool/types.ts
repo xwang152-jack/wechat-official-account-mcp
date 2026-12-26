@@ -107,24 +107,6 @@ export interface AccessTokenInfo {
 }
 
 /**
- * 素材信息
- */
-export interface MediaInfo {
-  mediaId: string;
-  type: 'image' | 'voice' | 'video' | 'thumb';
-  createdAt: number;
-  url?: string;
-}
-
-/**
- * 永久素材信息
- */
-export interface PermanentMediaInfo extends MediaInfo {
-  name?: string;
-  updateTime?: number;
-}
-
-/**
  * 草稿信息
  */
 export interface DraftInfo {

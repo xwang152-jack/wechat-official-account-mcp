@@ -79,29 +79,31 @@ export class AuthManager {
   }
 
   /**
-   * 刷新 Access Token
+   * 重新获取 Access Token。
+   * 稳定版接口的普通模式下，有效期内会拿回同一个 token，不会让旧 token 失效。
    */
   async refreshAccessToken(): Promise<AccessTokenInfo> {
-    return this.refreshAccessTokenOnce(this.tokenInfo?.accessToken, this.configRevision);
+    return this.inAuthOrder(() => this.fetchAccessToken());
   }
 
-  private async fetchAccessToken(): Promise<AccessTokenInfo> {
+  private async fetchAccessToken(forceRefresh = false): Promise<AccessTokenInfo> {
     const config = this.config;
     if (!config) {
       throw new Error('Wechat config not found. Please configure first.');
     }
 
     try {
-      // 稳定版 token 与 getAccessToken 互相隔离：多次获取不会使旧 token 失效，
-      // 适合多实例/多客户端并发场景。设置 WECHAT_STABLE_TOKEN=true 启用。
-      const useStableToken = process.env.WECHAT_STABLE_TOKEN === 'true' || process.env.WECHAT_STABLE_TOKEN === '1';
+      // 默认用稳定版接口（官方推荐）：它与 getAccessToken 互相隔离，多次获取不会使旧 token 失效，
+      // 本机与服务器共用一个公众号时不会互相顶掉。WECHAT_STABLE_TOKEN=false 才回到旧的 getAccessToken。
+      const useStableToken = process.env.WECHAT_STABLE_TOKEN !== 'false' && process.env.WECHAT_STABLE_TOKEN !== '0';
 
       const response = useStableToken
         ? await axios.post('https://api.weixin.qq.com/cgi-bin/stable_token', {
             grant_type: 'client_credential',
             appid: config.appId,
             secret: config.appSecret,
-            force_refresh: false,
+            // 强制刷新会让上一个 token 立即失效，且每天限 25 次；只在旧 token 已被微信拒绝时才用
+            force_refresh: forceRefresh,
           }, { timeout: 10000 })
         : await axios.get('https://api.weixin.qq.com/cgi-bin/token', {
             params: {
@@ -164,7 +166,11 @@ export class AuthManager {
         return this.tokenInfo;
       }
       this.tokenInfo = null;
-      return this.fetchAccessToken();
+      const fresh = await this.fetchAccessToken();
+      // 稳定版普通模式在有效期内会发回同一个 token，而它刚被微信拒绝过：
+      // 不强制换新的话，每次重试都会撞在同一个坏 token 上
+      if (fresh.accessToken === usedToken) return this.fetchAccessToken(true);
+      return fresh;
     });
   }
 

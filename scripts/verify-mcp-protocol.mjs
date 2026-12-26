@@ -53,6 +53,7 @@ try {
   call(4, 'execute_read_action', { action_id: 'wechat_menu.delete', params: {} });     // 只读入口跑写 → 应拒绝
   call(5, 'execute_read_action', { action_id: 'nonexistent.thing', params: {} });      // 未知动作 → 应报错
   call(6, 'search_actions', { query: '菜单' });                                        // 长尾检索
+  call(7, 'wechat_content_write', { action: 'add', articles: [{ title: '只有标题' }] }); // 正文缺失 → 校验说明要可读
   await wait(1200);
 
   const msgs = buffer.split('\n').filter(Boolean).map((l) => {
@@ -110,7 +111,14 @@ try {
   assert.equal(search?.isError, undefined, 'search_actions 返回了错误');
   const found = JSON.parse(search.content[0].text);
   assert.ok(found.matched > 0, `search_actions 检索「菜单」无结果`);
-  assert.ok(found.actions.every((a) => a.id && a.mode && a.execute_with), 'search 结果字段不完整');
+  // 没有参数的动作 params 是空串，所以要判 !== undefined
+  assert.ok(found.actions.every((a) => a.id && a.mode && a.params !== undefined && a.call?.tool), 'search 结果字段不完整');
+
+  const invalid = byId(7)?.result;
+  assert.equal(invalid?.isError, true, '正文缺失应返回错误');
+  assert.match(invalid.content[0].text, /必须且只能提供一个/, '校验失败的原因要直接可读');
+  assert.doesNotMatch(invalid.content[0].text, /"code"/, '不应把 Zod 的 issue 结构原样抛给调用方');
+  console.log('✓ 参数校验失败时返回可读的说明，而不是 Zod 的内部结构');
   console.log(`✓ search_actions 检索「菜单」命中 ${found.matched} 个动作（共 ${found.total} 个）`);
 
   console.log('\nMCP 协议层检查全部通过。');

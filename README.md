@@ -124,7 +124,7 @@ MCP 服务提供 14 个工具和 101 个动作。域工具用 `action` 选择操
 | `DB_PATH` | SQLite 路径，默认是服务工作目录下的 `data/wechat-mcp.db` |
 | `WECHAT_MCP_SECRET_KEY` | 凭据加密密钥，优先使用此环境变量 |
 | `WECHAT_MCP_SECRET_KEY_FILE` | 密钥文件路径，默认是数据库所在目录的 `.secret-key` |
-| `WECHAT_STABLE_TOKEN` | 设为 `true` 启用微信稳定版 Access Token 接口 |
+| `WECHAT_STABLE_TOKEN` | 默认使用微信稳定版 Access Token 接口；设为 `false` 回到旧版 `getAccessToken` |
 | `LOG_LEVEL` | 默认 `INFO`，排查问题时可设为 `DEBUG`。stdio 模式的日志写入 stderr |
 
 新写入的敏感凭据使用 AES-256-GCM 加密。使用本地密钥文件时，服务会以 `0600` 权限生成缺失的文件。备份数据时一并保存数据库和对应密钥。

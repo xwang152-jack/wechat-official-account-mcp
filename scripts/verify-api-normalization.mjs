@@ -151,7 +151,10 @@ function clientReturning(payload) {
   assert.doesNotMatch(sanitizeHtmlContent('<script>x</script>'), /script/, 'script 标签仍应移除');
 
   const { mediaUploadTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/media-upload-tool.js'));
-  const got = await mediaUploadTool.handler({ action: 'get', mediaId: 'M' }, {});
+  // 语音等二进制没有对应的 MCP 内容类型：必须标记为失败，不能看起来像成功
+  const got = await mediaUploadTool.handler({ action: 'get', mediaId: 'M' }, {
+    getMedia: async () => ({ binary: true, buffer: Buffer.from('audio'), contentType: 'audio/amr' }),
+  });
   assert.equal(got.isError, true, '不支持的下载必须标记为失败，不能看起来像成功');
   assert.equal(JSON.parse(got.content[0].text).supported, false, '临时素材下载应如实返回 supported:false');
 
@@ -171,7 +174,9 @@ function clientReturning(payload) {
       headers: { 'content-type': 'image/jpeg' },
     }),
   };
-  assert.equal((await c.getPermanentMaterial('M')).binary, true, '二进制素材应返回 binary 标记');
+  const binary = await c.getPermanentMaterial('M');
+  assert.equal(binary.binary, true, '二进制素材应返回 binary 标记');
+  assert.deepEqual([...binary.buffer], [0xff, 0xd8, 0xff], '二进制素材应带出文件字节');
 
   console.log('✓ 菜单字段透传 / changeopenid err_msg / shorten 过期字段 / 清洗器 / 素材下载');
 }

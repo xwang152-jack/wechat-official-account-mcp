@@ -202,8 +202,10 @@ function fakeClient(response = {}) {
   const article = JSON.parse(got.content[0].text).articles[0];
   await draftMcpTool.handler({ action: 'update', mediaId: 'M', index: 0, articles: [article] }, client);
 
-  const sent = calls[1].data.articles;
-  assert.equal(calls[1].path, '/cgi-bin/draft/update');
+  // update 是合并更新，会先自己调一次 draft/get：这里只看最后发出的那次请求
+  const update = calls.at(-1);
+  const sent = update.data.articles;
+  assert.equal(update.path, '/cgi-bin/draft/update');
   assert.equal(sent.need_open_comment, 1, 'get 输出的评论开关应能回填 update');
   assert.equal(sent.only_fans_can_comment, 1);
   assert.deepEqual(sent.cover_info.crop_percent_list[0], { ratio: '1_1', x1: '0', y1: '0', x2: '1', y2: '1' });
@@ -503,7 +505,9 @@ function fakeClient(response = {}) {
 
   const page1 = JSON.parse((await searchActionsTool.handler({ query: 'wechat', limit: 20 }, {})).content[0].text);
   assert.equal(page1.returned, 20, '应返回 limit 条');
-  assert.equal(page1.matched, 101, 'matched 应为截断前的真实匹配数');
+  // 关键词 wechat 出现在每个动作 ID 里，所以匹配数就是目录总数
+  const { ACTION_CATALOG } = await import('../dist/src/mcp-tool/registry.js');
+  assert.equal(page1.matched, ACTION_CATALOG.length, 'matched 应为截断前的真实匹配数');
   assert.equal(page1.truncated, true, '还有下一页时应标记 truncated');
 
   const page2 = JSON.parse((await searchActionsTool.handler({ query: 'wechat', limit: 20, offset: 20 }, {})).content[0].text);

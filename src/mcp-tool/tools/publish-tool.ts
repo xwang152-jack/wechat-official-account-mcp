@@ -4,7 +4,7 @@ import { jsonResult } from '../json-result.js';
 
 // 发布工具参数 Schema
 const publishToolSchema = z.object({
-  action: z.enum(['submit', 'get', 'delete', 'list']),
+  action: z.enum(['submit', 'get', 'get_article', 'delete', 'list']),
   mediaId: z.string().optional(),
   // submit 返回的 publish_id 是数字，submit → get 的正常流程不能被 z.string() 卡住
   publishId: z.union([z.string(), z.number()]).transform(String).optional(),
@@ -89,6 +89,40 @@ async function handlePublishCore(
           articleUrl: item.article_url || null,
         })),
         failIdx: result.fail_idx ?? [],
+      });
+    }
+
+    case 'get_article': {
+      const { articleId } = params;
+
+      if (!articleId) {
+        throw new Error('读回已发布文章需要 articleId（list 或 get 返回的 articleId）');
+      }
+
+      const result = await apiClient.post('/cgi-bin/freepublish/getarticle', {
+        article_id: articleId
+      }) as any;
+      const items: any[] = result.news_item ?? [];
+
+      // 输出与草稿字段同形：读回后可以直接改字段再建成新草稿
+      return jsonResult({
+        action: 'get_article',
+        articleId,
+        articleCount: items.length,
+        articles: items.map((item: any, index: number) => ({
+          index,
+          title: item.title ?? null,
+          author: item.author || null,
+          digest: item.digest || null,
+          content: item.content ?? null,
+          contentSourceUrl: item.content_source_url || null,
+          thumbMediaId: item.thumb_media_id ?? null,
+          thumbUrl: item.thumb_url ?? null,
+          url: item.url ?? null,
+          needOpenComment: item.need_open_comment ?? null,
+          onlyFansCanComment: item.only_fans_can_comment ?? null,
+          isDeleted: item.is_deleted ?? null,
+        })),
       });
     }
 
@@ -214,12 +248,12 @@ export const publishMcpTool: McpTool = {
     '管理微信公众号文章发布（freepublish）。注意：自 2025 年 7 月起，个人主体、企业未认证主体已被回收发布接口权限，' +
     '公众号（原订阅号）需完成微信认证方可调用，服务号可直接调用。',
   inputSchema: {
-    action: z.enum(['submit', 'get', 'delete', 'list']).describe('操作类型：submit(提交发布), get(查询状态), delete(删除已发布文章), list(发布列表)'),
-    mediaId: z.string().optional().describe('草稿 Media ID（提交发布时必需）'),
+    action: z.enum(['submit', 'get', 'get_article', 'delete', 'list']).describe('操作类型：submit(提交发布), get(查询状态), get_article(读回已发布文章), delete(删除已发布文章), list(发布列表)'),
+    mediaId: z.string().optional().describe('要发布的草稿 media_id'),
     publishId: z.union([z.string(), z.number()]).transform(String).optional()
-      .describe('发布 ID（查询状态时必需；submit 返回的数字可直接传入）'),
-    articleId: z.string().optional().describe('已发布文章 ID（删除时必需，取自 get 的 articleId）'),
-    index: z.number().int().min(1).optional().describe('要删除的文章序号（从 1 开始；删除时必需，避免误删全部）'),
+      .describe('发布任务 ID（查询状态时必需；submit 返回的数字可直接传入）'),
+    articleId: z.string().optional().describe('已发布文章的 article_id（读回或删除已发布文章时必需）'),
+    index: z.number().int().min(1).optional().describe('已发布消息内的文章序号，从 1 开始（删除时必需，避免误删全部文章）'),
     offset: z.number().optional().describe('偏移量（列表时使用）'),
     count: z.number().optional().describe('数量（列表时使用，1-20）'),
   },

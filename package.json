@@ -1,6 +1,6 @@
 {
   "name": "wechat-official-account-mcp",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "type": "module",
   "description": "微信公众号 MCP 服务 - 为 AI 应用提供完整的微信公众号 API 集成（14 个读写分离工具，覆盖 101 个动作）",
   "keywords": [
@@ -40,7 +40,7 @@
     "prepack": "npm run build:prod",
     "lint": "eslint .",
     "check": "tsc --noEmit",
-    "test": "npm run build:prod && node test-tools.js && node scripts/verify-upgrade.mjs && node scripts/verify-mcp-protocol.mjs && node scripts/verify-api-normalization.mjs && node scripts/verify-http-transport.mjs && node scripts/verify-sse-transport.mjs",
+    "test": "npm run build:prod && node test-tools.js && node scripts/verify-upgrade.mjs && node scripts/verify-publish-loop.mjs && node scripts/verify-mcp-protocol.mjs && node scripts/verify-api-normalization.mjs && node scripts/verify-http-transport.mjs && node scripts/verify-sse-transport.mjs",
     "verify": "npm test",
     "clean": "rm -rf dist",
     "pack:dry": "npm pack --dry-run",
@@ -55,6 +55,7 @@
     "crypto-js": "^4.2.0",
     "express": "^4.22.3",
     "form-data": "^4.0.6",
+    "marked": "^18.4.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {

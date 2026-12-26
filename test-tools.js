@@ -60,9 +60,10 @@ function exposedSpecs(domain, kind) {
   }
   const map = new Map();
   for (const s of specs) {
-    if (!s.action) continue;
     const short = TOOL_ALIAS[s.tool] ?? s.tool.replace(/^wechat_/, '');
-    map.set(counts.get(s.action) > 1 ? `${short}_${s.action}` : s.action, s);
+    // 单操作工具（没有 action）用工具短名暴露，例如 upload_img
+    const name = s.action === null ? short : counts.get(s.action) > 1 ? `${short}_${s.action}` : s.action;
+    map.set(name, s);
   }
   return map;
 }

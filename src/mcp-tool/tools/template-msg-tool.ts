@@ -20,19 +20,19 @@ export const templateMsgMcpTool: McpTool = {
       'delete',
       'get_industry'
     ]),
-    toUser: openIdSchema.optional(),
-    templateId: templateIdSchema.optional(),
-    industryId1: z.string().min(1, '主行业ID不能为空').optional(),
-    industryId2: z.string().min(1, '副行业ID不能为空').optional(),
-    templateShortId: z.string().min(1, '模板库编号不能为空').optional(),
+    toUser: openIdSchema.optional().describe('接收者 openid（send 时必需）'),
+    templateId: templateIdSchema.optional().describe('模板 ID（send、delete 时必需）'),
+    industryId1: z.string().min(1, '主行业ID不能为空').optional().describe('主行业 ID（set_industry 时必需）'),
+    industryId2: z.string().min(1, '副行业ID不能为空').optional().describe('副行业 ID（set_industry 时必需）'),
+    templateShortId: z.string().min(1, '模板库编号不能为空').optional().describe('模板库里的模板编号（add_template 时必需）'),
     keywordNameList: z.array(z.string()).optional()
       .describe('类目模板的关键词名称列表（选类目模板时微信要求必填）'),
-    url: z.string().url('URL格式不正确').optional(),
-    topColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/, '颜色格式不正确，应为#RRGGBB').optional(),
+    url: z.string().url('URL格式不正确').optional().describe('点击模板消息后跳转的链接'),
+    topColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/, '颜色格式不正确，应为#RRGGBB').optional().describe('标题颜色，如 #FF0000'),
     data: z.record(z.string(), z.object({
       value: z.string(),
       color: z.string().regex(/^#[0-9A-Fa-f]{6}$/, '颜色格式不正确').optional()
-    })).optional(),
+    })).optional().describe('模板内容（send 时必需）：键是模板里的变量名，值是 { value, color? }'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = parseTemplateMsgParams(params);

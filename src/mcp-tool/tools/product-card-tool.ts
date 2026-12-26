@@ -3,7 +3,8 @@ import { McpTool, WechatApiClient, WechatToolResult } from '../types.js';
 import { jsonResult } from '../json-result.js';
 
 const productCardSchema = z.object({
-  action: z.literal('get_card_info'),
+  // 单操作工具：经 execute_read_action 调用时分发层不会带 action
+  action: z.literal('get_card_info').optional(),
   productId: z.string().min(1, '商品ID不能为空'),
   articleType: z.enum(['news', 'newspic']).default('news'),
   cardType: z.number().int().min(0).max(3).default(2),
