@@ -249,11 +249,11 @@ export const publishMcpTool: McpTool = {
     '公众号（原订阅号）需完成微信认证方可调用，服务号可直接调用。',
   inputSchema: {
     action: z.enum(['submit', 'get', 'get_article', 'delete', 'list']).describe('操作类型：submit(提交发布), get(查询状态), get_article(读回已发布文章), delete(删除已发布文章), list(发布列表)'),
-    mediaId: z.string().optional().describe('草稿 Media ID（提交发布时必需）'),
+    mediaId: z.string().optional().describe('要发布的草稿 media_id'),
     publishId: z.union([z.string(), z.number()]).transform(String).optional()
-      .describe('发布 ID（查询状态时必需；submit 返回的数字可直接传入）'),
-    articleId: z.string().optional().describe('已发布文章 ID（删除时必需，取自 get 的 articleId）'),
-    index: z.number().int().min(1).optional().describe('要删除的文章序号（从 1 开始；删除时必需，避免误删全部）'),
+      .describe('发布任务 ID（查询状态时必需；submit 返回的数字可直接传入）'),
+    articleId: z.string().optional().describe('已发布文章的 article_id（读回或删除已发布文章时必需）'),
+    index: z.number().int().min(1).optional().describe('已发布消息内的文章序号，从 1 开始（删除时必需，避免误删全部文章）'),
     offset: z.number().optional().describe('偏移量（列表时使用）'),
     count: z.number().optional().describe('数量（列表时使用，1-20）'),
   },

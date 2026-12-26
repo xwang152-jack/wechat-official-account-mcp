@@ -372,4 +372,94 @@ const jsonOf = (result) => JSON.parse(result.content[0].text);
   console.log('✓ 6. 读回已发布文章 / 查询群发状态');
 }
 
+// ---------- 7. 每个动作都写明自己的参数，且参数名真实存在 ----------
+{
+  const { z } = await import('zod');
+  const { ACTION_CATALOG } = await import(path.join(root, 'dist/src/mcp-tool/registry.js'));
+  const { mcpTools } = await import(path.join(root, 'dist/src/mcp-tool/tools/index.js'));
+  const { domainTools } = await import(path.join(root, 'dist/src/mcp-tool/domains.js'));
+  const { searchActionsTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/meta-tools.js'));
+  const byTool = new Map(mcpTools.map((tool) => [tool.name, tool]));
+  const domainTool = (name) => domainTools.find((tool) => tool.name === name);
+  const search = async (query, extra = {}) =>
+    JSON.parse((await searchActionsTool.handler({ query, limit: 50, ...extra }, {})).content[0].text).actions;
+
+  // 参数声明的格式：name* 必填、name? 可选、a|b 二选一，逗号分隔
+  const namesOf = (hint) => (hint ? hint.split(/[,|]/).map((part) => part.trim().replace(/[*?]$/, '')) : []);
+  const unknown = [];
+  for (const spec of ACTION_CATALOG) {
+    const known = Object.keys(byTool.get(spec.tool).inputSchema);
+    for (const name of namesOf(spec.params)) {
+      if (!known.includes(name)) unknown.push(`${spec.id} → ${name}`);
+    }
+  }
+  assert.deepEqual(unknown, [], '参数声明里出现了 schema 中没有的参数');
+  assert.equal(ACTION_CATALOG.find((s) => s.id === 'wechat_mass_send.send_by_tag').params,
+    'msgtype*, isToAll|tagId, mediaId|content, sendIgnoreReprint?');
+  assert.equal(ACTION_CATALOG.find((s) => s.id === 'wechat_draft.count').params, '', '无参数动作的声明应为空串');
+  console.log('✓ 7. 每个动作都声明了自己的参数，且参数名真实存在');
+
+  // ---------- 8. 域工具只带自己动作用得到的参数 ----------
+  const keysOf = (tool) => Object.keys(tool.inputSchema).sort();
+  assert.deepEqual(keysOf(domainTool('wechat_content_write')), ['action', 'articleId', 'articles', 'index', 'mediaId'],
+    '写入工具不该带着列表才用的 offset / count');
+  assert.deepEqual(keysOf(domainTool('wechat_messaging_read')), ['action', 'endTime', 'msgId', 'number', 'startTime'],
+    '只读工具不该带着群发、模板消息的参数');
+  assert.match(
+    domainTool('wechat_content_write').inputSchema.action.description,
+    /update: [^\n]*。参数：mediaId\*, index\*, articles\*\n/,
+    'action 说明里要写清每个动作的参数',
+  );
+  console.log('✓ 8. 域工具只带自己动作用得到的参数，action 说明带参数列表');
+
+  // ---------- 9. 正文图片上传成为一等动作 ----------
+  const mediaWrite = domainTool('wechat_media_write');
+  assert.ok(mediaWrite.inputSchema.action.options.includes('upload_img'), 'wechat_media_write 应直接提供 upload_img');
+  const uploadClient = fakeWechat();
+  const uploaded = jsonOf(await mediaWrite.handler({
+    action: 'upload_img', fileData: PNG.toString('base64'), fileName: 'a.png',
+  }, uploadClient));
+  assert.equal(uploadClient.calls[0].path, '/cgi-bin/media/uploadimg');
+  assert.equal(uploaded.url, BODY_URL);
+  console.log('✓ 9. 正文图片上传是 wechat_media_write 的一等动作');
+
+  // ---------- 10. search_actions 指向该用的工具，并能按需给出参数定义 ----------
+  const draftAdd = (await search('草稿')).find((a) => a.id === 'wechat_draft.add');
+  assert.deepEqual(draftAdd.call, { tool: 'wechat_content_write', action: 'add' }, '域内动作应指向域工具');
+  assert.equal(draftAdd.params, 'articles*');
+  const menuCreate = (await search('menu create'))[0];
+  assert.equal(menuCreate.id, 'wechat_menu.create');
+  assert.deepEqual(menuCreate.call, { tool: 'execute_write_action', action_id: 'wechat_menu.create' }, '长尾动作指向 execute_*');
+  assert.equal(menuCreate.paramsSchema, undefined, '默认不返回参数定义，避免撑大结果');
+  const detailed = (await search('menu create', { detail: true }))[0];
+  assert.deepEqual(Object.keys(detailed.paramsSchema), ['menuData'], '参数定义里不该有 action');
+  assert.match(detailed.paramsSchema.menuData.description, /button/, '长尾参数的说明要能被调用方看到');
+  console.log('✓ 10. search_actions 指向正确的工具，detail 时给出参数定义');
+
+  // ---------- 11. 域工具的参数定义对调用方可读 ----------
+  const clientSchema = (tool) => z.toJSONSchema(z.object(tool.inputSchema), { io: 'input' });
+  const messagingWrite = clientSchema(domainTool('wechat_messaging_write'));
+  assert.equal(messagingWrite.properties.templateId.type, 'string', '同类型参数合并后不该是 anyOf[string,string]');
+  assert.equal(messagingWrite.properties.content.type, 'string');
+  assert.deepEqual(messagingWrite.properties.toUser.anyOf.map((option) => option.type), ['string', 'array'], '异型参数仍保留 union');
+  const undescribed = [];
+  for (const tool of domainTools) {
+    for (const [name, property] of Object.entries(clientSchema(tool).properties)) {
+      if (name !== 'action' && !property.description) undescribed.push(`${tool.name}.${name}`);
+    }
+  }
+  assert.deepEqual(undescribed, [], '域工具的每个参数都要有说明');
+  console.log('✓ 11. 域工具参数定义：同类型合并不再出现重复 anyOf，参数都有说明');
+}
+
+// ---------- 12. 单操作长尾动作可以通过 execute_*_action 执行 ----------
+{
+  const { executeReadActionTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/meta-tools.js'));
+  const card = jsonOf(await executeReadActionTool.handler({ action_id: 'wechat_product_card', params: { productId: 'p1' } }, {
+    getProductCardInfo: async () => ({ productKey: 'KEY', DOM: '<section/>' }),
+  }));
+  assert.equal(card.productKey, 'KEY', '分发层不会带 action，单操作工具的 handler 不能强求它');
+  console.log('✓ 12. 单操作长尾动作（商品卡片）可以通过 execute_read_action 执行');
+}
+
 console.log('\n全部检查通过。');

@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ZodError } from 'zod';
 import { WechatApiClient } from '../wechat/api-client.js';
 import { AuthManager } from '../auth/auth-manager.js';
 import { logger } from '../utils/logger.js';
@@ -7,6 +8,15 @@ import { PUBLIC_TOOLS, PUBLIC_ANNOTATIONS } from './public-tools.js';
 import { WechatToolResult, WechatToolArgs, McpTool, McpToolAnnotations } from './types.js';
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { ServerRequest, ServerNotification, CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+
+/** 把异常转成给调用方看的说明；Zod 的 issue 结构要摊平成一行可读文字 */
+function describeError(error: unknown): string {
+  if (error instanceof ZodError) {
+    const issues = error.issues.map((issue) => `${issue.path.join('.') || '参数'}: ${issue.message}`);
+    return `参数校验失败：${issues.join('；')}`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * 微信公众号 MCP 工具管理器
@@ -165,7 +175,7 @@ export class WechatMcpTool {
               isError: true,
               content: [{
                 type: 'text' as const,
-                text: `Error: ${error instanceof Error ? error.message : String(error)}`
+                text: `Error: ${describeError(error)}`
               }]
             };
           }

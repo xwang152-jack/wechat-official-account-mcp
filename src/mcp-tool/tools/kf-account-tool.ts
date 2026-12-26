@@ -17,7 +17,7 @@ export const kfAccountMcpTool: McpTool = {
   name: 'wechat_kf_account',
   description: '微信公众号客服账号管理工具。添加、修改、删除客服账号，获取客服列表。客服账号用于管理多客服人员。',
   inputSchema: {
-    action: z.enum(['add', 'update', 'delete', 'get_list']),
+    action: z.enum(['add', 'update', 'delete', 'get_list']).describe('操作类型：add(添加), update(修改), delete(删除), get_list(客服账号列表)'),
     kfAccount: kfAccountSchema.optional(),
     nickname: z.string().max(16).optional().describe('客服昵称（最多16个字符）'),
   },

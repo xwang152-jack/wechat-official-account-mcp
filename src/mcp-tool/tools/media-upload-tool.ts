@@ -7,7 +7,7 @@ import { jsonResult, failureResult } from '../json-result.js';
 
 // 媒体上传工具参数Schema
 const mediaUploadToolSchema = z.object({
-  action: z.enum(['upload', 'get', 'list']),
+  action: z.enum(['upload', 'get']),
   type: z.enum(['image', 'voice', 'video', 'thumb']).optional(),
   filePath: z.string().max(512, '文件路径过长').optional(),
   fileData: z.string().max(10485760, '文件数据过大').optional(), // 10MB base64 限制
@@ -102,15 +102,6 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
       });
     }
 
-    case 'list': {
-      // 微信没有“列出临时素材”的接口，不能返回 count:0 让调用方误以为素材为空
-      return failureResult('微信没有临时素材列表接口', {
-        action: 'list',
-        supported: false,
-        reason: '临时素材 3 天后失效，长期使用请改用永久素材',
-      });
-    }
-
     default:
       throw new Error(`Unknown action: ${action}`);
   }
@@ -123,7 +114,7 @@ export const mediaUploadTool: McpTool = {
   name: 'wechat_media_upload',
   description: '上传和管理微信公众号临时素材（图片、语音、视频、缩略图）',
   inputSchema: {
-    action: z.enum(['upload', 'get', 'list']).describe('操作类型：upload-上传素材, get-获取素材, list-列表素材'),
+    action: z.enum(['upload', 'get']).describe('操作类型：upload-上传素材, get-获取素材'),
     type: z.enum(['image', 'voice', 'video', 'thumb']).optional().describe('素材类型：image-图片, voice-语音, video-视频, thumb-缩略图'),
     filePath: z.string().optional().describe('stdio 下的本地文件路径；HTTP/SSE 请传 fileData'),
     fileData: z.string().optional().describe('Base64编码的文件数据（upload操作可选，与filePath二选一）'),

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { McpTool, McpToolAnnotations, WechatApiClient, WechatToolResult } from './types.js';
-import { ACTION_CATALOG, ActionSpec, dispatchAction } from './registry.js';
+import { ACTION_CATALOG, ActionSpec, actionParamNames, dispatchAction } from './registry.js';
 import { mcpTools } from './tools/index.js';
 
 /**
@@ -12,6 +12,8 @@ import { mcpTools } from './tools/index.js';
  * 未列入此表的长尾能力（菜单、二维码、短链、客服账号、账号配额、自动回复、
  * 商品卡片、认证配置）统一由 search_actions + execute_read_action /
  * execute_write_action 暴露。
+ *
+ * 每个域工具只暴露自己这些动作用得到的参数：参数名来自动作目录里各动作的 params 声明。
  */
 interface Domain {
   key: string;
@@ -27,11 +29,10 @@ export const DOMAINS: Domain[] = [
     title: '内容（草稿与发布）',
   },
   {
-    // 图文内图片上传（wechat_upload_img）是单操作工具，没有 action，
-    // 不在域工具里暴露；用 search_actions → execute_write_action 调用。
+    // 正文图片上传（wechat_upload_img）是单操作工具，没有 action，用工具短名 upload_img 暴露
     key: 'wechat_media',
-    bases: ['wechat_permanent_media', 'wechat_media_upload'],
-    title: '素材（永久/临时）',
+    bases: ['wechat_permanent_media', 'wechat_media_upload', 'wechat_upload_img'],
+    title: '素材（永久/临时/正文图片）',
   },
   {
     key: 'wechat_audience',
@@ -49,8 +50,6 @@ export const DOMAINS: Domain[] = [
     title: '消息（模板/客服/订阅/群发）',
   },
 ];
-
-const BASE_TOOL = new Map<string, McpTool>(mcpTools.map((t) => [t.name, t]));
 
 /**
  * 动作重名时的限定前缀。域内多个原始工具都叫 get/list/delete 时，
@@ -73,6 +72,8 @@ export const TOOL_ALIAS: Record<string, string> = {
 
 const shortTool = (tool: string) => TOOL_ALIAS[tool] ?? tool.replace(/^wechat_/, '');
 
+const BASE_TOOL = new Map<string, McpTool>(mcpTools.map((t) => [t.name, t]));
+
 function specsFor(domain: Domain, kind: 'read' | 'write'): ActionSpec[] {
   return ACTION_CATALOG.filter(
     (s) => domain.bases.includes(s.tool) && (kind === 'read' ? s.mode === 'r' : s.mode !== 'r')
@@ -83,61 +84,107 @@ function specsFor(domain: Domain, kind: 'read' | 'write'): ActionSpec[] {
 export const domainToolName = (domainKey: string, kind: 'read' | 'write') => `${domainKey}_${kind}`;
 
 /**
+ * 域工具里暴露的 action 名 → 对应动作。
+ * 重名动作加所属工具前缀（draft_delete / publish_delete），非重名保持裸名，避免无谓改动公共接口；
+ * 单操作工具（没有 action）用工具短名，例如 upload_img。
+ */
+function exposedActions(domain: Domain, kind: 'read' | 'write'): Map<string, ActionSpec> {
+  const specs = specsFor(domain, kind);
+  const duplicates = new Set<string>();
+  const seen = new Set<string>();
+  for (const { action } of specs) {
+    if (action === null) continue;
+    if (seen.has(action)) duplicates.add(action);
+    seen.add(action);
+  }
+  return new Map(specs.map((spec) => [
+    spec.action === null ? shortTool(spec.tool)
+      : duplicates.has(spec.action) ? `${shortTool(spec.tool)}_${spec.action}`
+      : spec.action,
+    spec,
+  ]));
+}
+
+/** 每个域工具暴露的 action 名，供测试与 search_actions 复用 */
+export const domainActionsOf = (domainKey: string, kind: 'read' | 'write'): string[] => {
+  const domain = DOMAINS.find((d) => d.key === domainKey);
+  return domain ? [...exposedActions(domain, kind).keys()] : [];
+};
+
+/** 动作该从哪个工具进：域内动作 → { tool, action }；长尾动作 → { tool: execute_*_action, action_id } */
+const ROUTE = new Map<string, { tool: string; action?: string; action_id?: string }>();
+for (const spec of ACTION_CATALOG) {
+  const domain = DOMAINS.find((d) => d.bases.includes(spec.tool));
+  const kind = spec.mode === 'r' ? 'read' : 'write';
+  const action = domain && [...exposedActions(domain, kind)].find(([, s]) => s === spec)?.[0];
+  ROUTE.set(spec.id, action
+    ? { tool: domainToolName(domain.key, kind), action }
+    : { tool: spec.mode === 'r' ? 'execute_read_action' : 'execute_write_action', action_id: spec.id });
+}
+export const routeOf = (spec: ActionSpec) => ROUTE.get(spec.id)!;
+
+/** 同名参数来自多个工具时：同为字符串/数字/布尔就合成一个，避免 anyOf[string,string]；类型不同才用 union */
+function mergeParam(existing: z.ZodTypeAny | undefined, next: z.ZodTypeAny): z.ZodTypeAny {
+  if (!existing) return next;
+
+  // 原工具里的参数多半自带 optional()，描述有时挂在 optional 外层，剥的时候要带出来
+  const peel = (schema: z.ZodTypeAny): z.ZodTypeAny => {
+    if (!(schema instanceof z.ZodOptional)) return schema;
+    const inner = peel(schema.unwrap() as z.ZodTypeAny);
+    return schema.description && !inner.description ? inner.describe(schema.description) : inner;
+  };
+  const previous = peel(existing);
+  const current = peel(next);
+
+  // 各工具对同一参数的长度、范围要求不同，合成后不保留约束，仍由所属工具的 handler 校验
+  const withDocs = (schema: z.ZodTypeAny, ...sources: z.ZodTypeAny[]) => {
+    const descriptions = [...new Set(sources.map((source) => source.description).filter(Boolean))] as string[];
+    return descriptions.length > 0 ? schema.describe(descriptions.join('；')) : schema;
+  };
+  if (previous instanceof z.ZodString && current instanceof z.ZodString) return withDocs(z.string(), previous, current);
+  if (previous instanceof z.ZodNumber && current instanceof z.ZodNumber) return withDocs(z.number(), previous, current);
+  if (previous instanceof z.ZodBoolean && current instanceof z.ZodBoolean) return withDocs(z.boolean(), previous, current);
+  // 两处枚举取值不同（如素材类型一处多一个 news）：合成取值的并集
+  if (previous instanceof z.ZodEnum && current instanceof z.ZodEnum) {
+    return withDocs(z.enum([...new Set([...previous.options, ...current.options])] as [string, ...string[]]), previous, current);
+  }
+  return withDocs(z.union([previous, current]), previous, current);
+}
+
+/**
  * 由动作目录生成一个域工具。
  *
- * 参数 schema 复用原工具的定义（每个参数的校验强度不退化），仅把 `action`
- * 收窄为本域本模式下的子集；执行一律经由 registry 分发，因此
+ * 参数 schema 复用原工具的定义，但只收本工具这些动作用得到的参数（例如写入工具
+ * 不带列表才用的 offset）；执行一律经由 registry 分发，因此
  * 「只读工具被借道执行写操作」会在分发层被拒绝。
  */
 function makeDomainTool(domain: Domain, kind: 'read' | 'write'): McpTool | null {
   const specs = specsFor(domain, kind);
   if (specs.length === 0) return null;
 
-  // 重名动作加前缀；非重名保持裸名，避免无谓改动公共接口
-  const counts = new Map<string, number>();
-  for (const s of specs) {
-    if (s.action !== null) counts.set(s.action, (counts.get(s.action) ?? 0) + 1);
-  }
-  const exposedName = (s: ActionSpec): string | null => {
-    if (s.action === null) return null;
-    return (counts.get(s.action) ?? 0) > 1 ? `${shortTool(s.tool)}_${s.action}` : s.action;
-  };
-  const nameToSpec = new Map<string, ActionSpec>();
-  for (const s of specs) {
-    const name = exposedName(s);
-    if (name) nameToSpec.set(name, s);
-  }
+  const nameToSpec = exposedActions(domain, kind);
   const actions = [...nameToSpec.keys()];
+  const nameOf = (spec: ActionSpec) => [...nameToSpec].find(([, s]) => s === spec)![0];
   const destructive = specs.some((s) => s.mode === 'd');
 
-  // 合并本域各原始工具的参数定义（排除 action，由本工具收窄提供）。
-  // 同名参数在不同工具里类型可能不同（如 toUser 在模板消息是 string、群发是 string[]），
-  // 取第一个会让另一个动作完全不可调用，因此用 union 合并。
-  // 合并后一律可选：同一参数在不同动作里必填性不同（如订阅 send 需要 scene，
-  // 模板 get_all_templates 不需要），保留任一来源的 required 会让其他动作被误判。
-  // 每个动作真正的必填项和类型由所属工具的 zod schema 在 handler 内校验。
+  const usedParams = new Set(specs.flatMap((s) => actionParamNames(s.params)));
   const paramShapes: Record<string, z.ZodTypeAny> = {};
   for (const base of domain.bases) {
     const tool = BASE_TOOL.get(base);
     if (!tool) continue;
-    for (const [k, v] of Object.entries(tool.inputSchema)) {
-      if (k === 'action') continue;
-      const next = v as z.ZodTypeAny;
-      const existing = paramShapes[k];
-      paramShapes[k] = existing ? z.union([existing, next]) : next;
+    for (const [name, definition] of Object.entries(tool.inputSchema)) {
+      if (name === 'action' || !usedParams.has(name)) continue;
+      paramShapes[name] = mergeParam(paramShapes[name], definition as z.ZodTypeAny);
     }
   }
-  for (const k of Object.keys(paramShapes)) {
-    paramShapes[k] = paramShapes[k].optional();
+  // 一律可选：同一个参数对不同动作的必填性不同，真正的必填项由所属工具的 handler 校验
+  for (const name of Object.keys(paramShapes)) {
+    paramShapes[name] = paramShapes[name].optional();
   }
 
   const actionHint = specs
-    .map((s) => {
-      const name = exposedName(s);
-      return name ? `${name}(${s.summary})` : null;
-    })
-    .filter(Boolean)
-    .join('；');
+    .map((s) => `${nameOf(s)}: ${s.summary}。参数：${s.params || '无'}`)
+    .join('\n');
 
   // 描述只陈述本工具实际能做的事，并显式指向配对工具，避免 Claude 用只读工具期待写结果
   const scopeNote = kind === 'read'
@@ -151,7 +198,9 @@ function makeDomainTool(domain: Domain, kind: 'read' | 'write'): McpTool | null 
     description:
       `${domain.title} —— ${kind === 'read' ? '只读查询' : '写入操作'}。${scopeNote}返回 JSON。`,
     inputSchema: {
-      action: z.enum(actions as [string, ...string[]]).describe(`操作类型：${actionHint}`),
+      action: z.enum(actions as [string, ...string[]]).describe(
+        `操作类型，每行一个动作并列出它需要的参数（* 必填，? 可选，| 二选一）：\n${actionHint}`,
+      ),
       ...paramShapes,
     },
     handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
@@ -159,18 +208,16 @@ function makeDomainTool(domain: Domain, kind: 'read' | 'write'): McpTool | null 
       if (typeof action !== 'string') {
         throw new Error(`${domain.key}_${kind} 需要 action 参数，可选：${actions.join(', ')}`);
       }
-      let spec = nameToSpec.get(action);
+      const spec = nameToSpec.get(action);
       if (!spec) {
-        const matches = specs.filter((s) => s.action === action);
-        if (matches.length > 1) {
+        // 裸重名动作（如 delete）落不到具体工具，要把限定名指出来
+        const sources = specs.filter((s) => s.action === action);
+        if (sources.length > 1) {
           throw new Error(
-            `action '${action}' 有多个来源（${matches.map((s) => s.tool).join('、')}），` +
-            `请改用限定名：${matches.map((s) => exposedName(s)).join('、')}`
+            `action '${action}' 有多个来源（${sources.map((s) => s.tool).join('、')}），` +
+            `请改用限定名：${sources.map(nameOf).join('、')}`,
           );
         }
-        spec = matches[0];
-      }
-      if (!spec) {
         throw new Error(`action '${action}' 不属于 ${domain.key}，可选：${actions.join(', ')}`);
       }
       return dispatchAction(spec.id, rest, apiClient, kind === 'read' ? 'read' : 'write');

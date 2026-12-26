@@ -482,8 +482,8 @@ export const draftMcpTool: McpTool = {
   description: '管理微信公众号草稿。支持图文消息（news）与图片消息（newspic），图片消息可挂商品卡片。',
   inputSchema: {
     action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count']).describe('操作类型：add(创建), update(更新,只传要改的字段), get(获取), delete(删除), list(列表), count(统计)'),
-    mediaId: mediaIdSchema.optional().describe('草稿 Media ID（get、update、delete 时必需）'),
-    index: z.number().int().min(0).optional().describe('草稿中的文章索引，从 0 开始（update 时必需）'),
+    mediaId: mediaIdSchema.optional().describe('草稿的 media_id'),
+    index: z.number().int().min(0).optional().describe('草稿内的文章索引，从 0 开始'),
     articles: z.array(z.object(draftArticleShape)).optional().describe(
       '文章列表（add 时可传多篇；update 时必须且仅能传一篇，且只需给出要改的字段，标题必填、正文三选一这些规则只在 add 时生效）。' +
       '正文三选一：content（HTML）、markdown（自动排版并上传图片）、markdownFile（本地 Markdown 文件）。' +

@@ -55,20 +55,20 @@ export const massSendMcpTool: McpTool = {
       'preview'
     ]),
     // 根据标签群发参数
-    isToAll: z.boolean().optional(),
-    tagId: tagIdSchema.optional(),
+    isToAll: z.boolean().optional().describe('向全部用户群发（send_by_tag）；不为 true 时必须给 tagId'),
+    tagId: tagIdSchema.optional().describe('标签 ID（send_by_tag，isToAll 不为 true 时必需）'),
     // 根据OpenID群发参数
-    toUser: z.array(z.string().min(1, 'OpenID不能为空')).optional(),
+    toUser: z.array(z.string().min(1, 'OpenID不能为空')).optional().describe('接收者 openid 列表（send_by_openid，2~10000 个）'),
     // 通用消息参数
-    msgtype: z.enum(['mpnews', 'text', 'voice', 'image', 'mpvideo', 'wxcard']).optional(),
-    mediaId: mediaIdSchema.optional(),
-    content: z.string().optional(),
-    sendIgnoreReprint: z.number().int().min(0).max(1).optional(),
+    msgtype: z.enum(['mpnews', 'text', 'voice', 'image', 'mpvideo', 'wxcard']).optional().describe('消息类型（群发与预览时必需）'),
+    mediaId: mediaIdSchema.optional().describe('素材 mediaId（mpnews、voice、image、mpvideo、wxcard 类型）'),
+    content: z.string().optional().describe('文本内容（text 类型）'),
+    sendIgnoreReprint: z.number().int().min(0).max(1).optional().describe('群发时是否忽略转载校验：0 否、1 是'),
     // 删除参数
-    msgId: z.number().int().positive().optional(),
-    articleIdx: z.number().int().min(0).optional(),
+    msgId: z.number().int().positive().optional().describe('群发消息返回的 msgId（get_mass_status、delete 时必需）'),
+    articleIdx: z.number().int().min(0).optional().describe('要删除的文章在图文消息中的位置（delete，从 0 开始）'),
     // 预览参数
-    previewToUser: z.string().optional(),
+    previewToUser: z.string().optional().describe('接收预览的用户 openid（preview 时必需）'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = parseMassSendParams(params);

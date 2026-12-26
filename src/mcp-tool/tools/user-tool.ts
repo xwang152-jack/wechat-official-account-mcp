@@ -50,13 +50,13 @@ export const userMcpTool: McpTool = {
       'get_user_summary',
       'get_user_cumulate'
     ]),
-    nextOpenId: z.string().optional(),
-    openId: openIdSchema.optional(),
-    openIdList: z.array(openIdSchema).optional(),
+    nextOpenId: z.string().optional().describe('分页游标：首次不填，下一页传上一页返回的 nextOpenId（get_user_list）'),
+    openId: openIdSchema.optional().describe('用户 openid（get_user_info、set_remark 时必需）'),
+    openIdList: z.array(openIdSchema).optional().describe('用户 openid 列表（batch_get_user_info 时必需，最多 100 个）'),
     remark: remarkSchema,
-    lang: langSchema.optional(),
-    beginDate: dateSchema.optional(),
-    endDate: dateSchema.optional(),
+    lang: langSchema.optional().describe('返回的语言版本：zh_CN 简体（默认）、zh_TW 繁体、en 英文'),
+    beginDate: dateSchema.optional().describe('起始日期 YYYY-MM-DD（get_user_summary、get_user_cumulate 时必需）'),
+    endDate: dateSchema.optional().describe('结束日期 YYYY-MM-DD（同上，跨度最多 7 天）'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = userToolSchema.parse(params);

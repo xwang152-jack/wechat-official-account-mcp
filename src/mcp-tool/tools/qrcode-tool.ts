@@ -15,9 +15,9 @@ export const qrcodeMcpTool: McpTool = {
   name: 'wechat_qrcode',
   description: '微信公众号二维码管理工具。创建临时/永久二维码，获取二维码图片URL。适用于渠道追踪、线下推广等场景。',
   inputSchema: {
-    action: z.enum(['create_temp', 'create_permanent', 'get_url']),
+    action: z.enum(['create_temp', 'create_permanent', 'get_url']).describe('操作类型：create_temp(临时二维码), create_permanent(永久二维码), get_url(换取图片 URL)'),
     sceneId: z.number().optional().describe('场景值ID（临时二维码:32位非0整数, 永久二维码:1-100000）'),
-    sceneStr: z.string().optional().describe('场景值字符串（仅永久二维码支持）'),
+    sceneStr: z.string().optional().describe('场景值字符串，不超过 64 字（create_permanent 必填；create_temp 与 sceneId 二选一）'),
     expireSeconds: z.number().optional().describe('临时二维码有效期（秒），最大30天'),
     ticket: z.string().optional().describe('二维码ticket，用于换取二维码图片URL'),
   },

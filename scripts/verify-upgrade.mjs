@@ -505,7 +505,9 @@ function fakeClient(response = {}) {
 
   const page1 = JSON.parse((await searchActionsTool.handler({ query: 'wechat', limit: 20 }, {})).content[0].text);
   assert.equal(page1.returned, 20, '应返回 limit 条');
-  assert.equal(page1.matched, 103, 'matched 应为截断前的真实匹配数');
+  // 关键词 wechat 出现在每个动作 ID 里，所以匹配数就是目录总数
+  const { ACTION_CATALOG } = await import('../dist/src/mcp-tool/registry.js');
+  assert.equal(page1.matched, ACTION_CATALOG.length, 'matched 应为截断前的真实匹配数');
   assert.equal(page1.truncated, true, '还有下一页时应标记 truncated');
 
   const page2 = JSON.parse((await searchActionsTool.handler({ query: 'wechat', limit: 20, offset: 20 }, {})).content[0].text);
