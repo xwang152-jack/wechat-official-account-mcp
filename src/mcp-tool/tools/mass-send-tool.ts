@@ -6,6 +6,15 @@ import { jsonResult } from '../json-result.js';
 const mediaIdSchema = z.string().min(1, 'MediaID不能为空');
 const tagIdSchema = z.number().int().positive('标签ID必须为正整数');
 
+/** 群发是异步的：提交成功不等于送达，要拿 msgId 再查状态 */
+const MASS_STATUS_NOTE = '群发是异步提交：用 get_mass_status 传入 msgId 查询发送结果';
+const MASS_STATUS_TEXT: Record<string, string> = {
+  SENDING: '发送中',
+  SEND_SUCCESS: '发送成功',
+  SEND_FAIL: '发送失败',
+  DELETE: '已删除',
+};
+
 // 群发消息数据类型 - 按标签群发
 interface MassMessageByTagData {
   filter: { isToAll: boolean; tagId?: number };
@@ -36,11 +45,12 @@ interface MassMessageByOpenIdData {
 
 export const massSendMcpTool: McpTool = {
   name: 'wechat_mass_send',
-  description: '微信公众号群发消息 - 根据标签或OpenID列表群发图文、文本、图片等消息，支持删除和预览',
+  description: '微信公众号群发消息 - 根据标签或OpenID列表群发图文、文本、图片等消息，支持预览、查询发送状态和删除',
   inputSchema: {
     action: z.enum([
       'send_by_tag',
       'send_by_openid',
+      'get_mass_status',
       'delete',
       'preview'
     ]),
@@ -115,7 +125,8 @@ export const massSendMcpTool: McpTool = {
           msgDataId: result.msgDataId ?? null,
           isToAll: validated.isToAll || false,
           tagId: validated.tagId ?? null,
-          msgType: validated.msgtype
+          msgType: validated.msgtype,
+          note: MASS_STATUS_NOTE,
         });
       }
 
@@ -170,7 +181,26 @@ export const massSendMcpTool: McpTool = {
             msgDataId: result.msgDataId ?? null,
             recipientCount: validated.toUser.length,
             toUser: validated.toUser,
-            msgType: validated.msgtype
+            msgType: validated.msgtype,
+            note: MASS_STATUS_NOTE,
+          });
+        }
+
+        case 'get_mass_status': {
+          if (!validated.msgId) {
+            throw new Error('get_mass_status 操作需要 msgId 参数（群发返回的 msgId）');
+          }
+
+          const result = await apiClient.post('/cgi-bin/message/mass/get', {
+            msg_id: validated.msgId,
+          }) as { msg_status?: string };
+          const status = result.msg_status ?? 'UNKNOWN';
+
+          return jsonResult({
+            action: 'get_mass_status',
+            msgId: validated.msgId,
+            status,
+            statusText: MASS_STATUS_TEXT[status] ?? null,
           });
         }
 
@@ -252,6 +282,7 @@ function parseMassSendParams(params: unknown) {
     action: z.enum([
       'send_by_tag',
       'send_by_openid',
+      'get_mass_status',
       'delete',
       'preview'
     ]),

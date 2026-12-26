@@ -1,0 +1,375 @@
+/**
+ * v3.1「AI 发稿闭环」自检脚本（无框架依赖，直接跑 dist 产物）
+ *
+ *   npm run build && node scripts/verify-publish-loop.mjs
+ *
+ * 覆盖：
+ *  1. Markdown → 公众号 HTML：内联样式、转义、危险链接
+ *  2. 正文图片自动转存：同一张图只传一次
+ *  3. 草稿 add：Markdown + 正文图片 + 封面，一次调用到位
+ *  4. markdownFile 的相对图片路径、外链拒绝、上传前先校验
+ */
+import assert from 'node:assert/strict';
+import { basename } from 'node:path';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const { markdownToWechatHtml } = await import(path.join(root, 'dist/src/mcp-tool/markdown-article.js'));
+const { draftMcpTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/draft-tool.js'));
+const { readLocalFile } = await import(path.join(root, 'dist/src/utils/validation.js'));
+
+// 1x1 红色像素
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8Dwn4GIwDgAh/wCAAfQB7uUAAAAAElFTkSuQmCC',
+  'base64',
+);
+const DATA_URI = `data:image/png;base64,${PNG.toString('base64')}`;
+const BODY_URL = 'https://mmbiz.qpic.cn/mmbiz_png/body/1';
+const COVER = { mediaId: 'COVER_ID', url: 'https://mmbiz.qpic.cn/mmbiz_png/cover' };
+
+/**
+ * 记录请求的微信桩：真实 WechatApiClient 的 post/addPermanentMaterial/readLocalMedia 签名，
+ * 本地文件读取走真实的 readLocalFile（路径校验不变）。
+ */
+function fakeWechat(overrides = {}) {
+  const calls = [];
+  return {
+    calls,
+    post: async (url, data) => {
+      calls.push({ path: url, data });
+      if (url === '/cgi-bin/media/uploadimg') return { url: overrides.bodyUrl ?? BODY_URL };
+      if (url === '/cgi-bin/draft/add') return { media_id: 'DRAFT_ID' };
+      throw new Error(`unexpected request ${url}`);
+    },
+    addPermanentMaterial: async (params) => {
+      calls.push({ path: `/cgi-bin/material/add_material?type=${params.type}`, data: params });
+      return overrides.cover ?? COVER;
+    },
+    readLocalMedia: async (filePath, maxBytes) => {
+      const { buffer, resolvedPath } = await readLocalFile(filePath, maxBytes);
+      return { buffer, resolvedPath, fileName: basename(resolvedPath) };
+    },
+  };
+}
+
+const jsonOf = (result) => JSON.parse(result.content[0].text);
+
+// ---------- 1. Markdown → 内联样式 HTML ----------
+{
+  const { html, images } = await markdownToWechatHtml(
+    [
+      '# 标题一', '',
+      '第一段，含 **加粗**、`code` 与 [链接](https://example.com/?a=1&b=2)。', '',
+      '## 小节', '', '- 项目一', '- 项目二', '', '> 引用 <b>原文</b>', '',
+      '| 列A | 列B |', '| --- | :-: |', '| 1 | 2 |', '',
+      '```js', 'a < b && c', '```', '',
+      'a < b & c', '',
+      '<script>alert(1)</script>', '',
+      '[坏链接](javascript:alert(1))', '',
+    ].join('\n'),
+    async () => assert.fail('没有图片时不应触发上传'),
+  );
+
+  // 公众号正文只认内联样式：<style> 与 class 在客户端不生效；基础字号和颜色放在最外层继承
+  assert.match(html, /^<section style="[^"]+"><h1 style="[^"]+">标题一<\/h1>/);
+  assert.match(html, /<\/section>$/);
+  assert.match(
+    html,
+    /<p style="[^"]+">第一段，含 <strong>加粗<\/strong>、<code style="[^"]+">code<\/code> 与 <a href="https:\/\/example\.com\/\?a=1&amp;b=2"[^>]*>链接<\/a>。<\/p>/,
+  );
+  assert.match(html, /<h2 style="[^"]+">小节<\/h2>/);
+  assert.match(html, /<ul style="[^"]+">\s*<li style="[^"]+">项目一<\/li>\s*<li style="[^"]+">项目二<\/li>\s*<\/ul>/);
+  assert.match(html, /<blockquote style="[^"]+">\s*<p style="[^"]+">引用 <b>原文<\/b><\/p>\s*<\/blockquote>/);
+  assert.match(html, /<table style="[^"]+">[\s\S]*<th style="[^"]+">列A<\/th><th style="[^"]+" align="center">列B<\/th>[\s\S]*<td style="[^"]+">1<\/td>/);
+  assert.match(html, /<pre style="[^"]+"><code>a &lt; b &amp;&amp; c<\/code><\/pre>/);
+  assert.match(html, /<p style="[^"]+">a &lt; b &amp; c<\/p>/);
+  assert.doesNotMatch(html, /<script/i, '原始 HTML 里的脚本不能进入正文');
+  assert.doesNotMatch(html, /javascript:/i, 'javascript: 链接不能进入正文');
+  assert.match(html, /坏链接/, '去掉危险链接后保留链接文字');
+  assert.doesNotMatch(html, /\sclass="/);
+  assert.doesNotMatch(html, /<style/);
+  assert.deepEqual(images, []);
+  console.log('✓ 1. Markdown → 内联样式 HTML（转义、脚本、危险链接）');
+}
+
+// ---------- 2. 正文图片自动转存 ----------
+{
+  const asked = [];
+  const { html, images } = await markdownToWechatHtml(
+    '![图一](chart.png)\n\n再次引用 ![图一](chart.png)\n\n![图二](<my pic.jpeg>)',
+    async (ref) => {
+      asked.push(ref);
+      return `https://mmbiz.qpic.cn/${encodeURIComponent(ref)}`;
+    },
+  );
+  assert.deepEqual(asked, ['chart.png', 'my pic.jpeg'], '同一张图只应上传一次');
+  assert.equal((html.match(/<img /g) ?? []).length, 3, '每个图片语法都要输出 img 标签');
+  assert.match(html, /<img src="https:\/\/mmbiz\.qpic\.cn\/chart\.png" alt="图一"/);
+  assert.match(html, /<img src="https:\/\/mmbiz\.qpic\.cn\/my%20pic\.jpeg" alt="图二"/);
+  assert.deepEqual(images, [
+    { ref: 'chart.png', url: 'https://mmbiz.qpic.cn/chart.png' },
+    { ref: 'my pic.jpeg', url: 'https://mmbiz.qpic.cn/my%20pic.jpeg' },
+  ]);
+  console.log('✓ 2. 正文图片自动转存，同一张图只上传一次');
+}
+
+// ---------- 3. 草稿 add：Markdown + 正文图片 + 封面一次到位 ----------
+{
+  const client = fakeWechat();
+  const result = await draftMcpTool.handler({
+    action: 'add',
+    articles: [{
+      title: 'MD 标题',
+      digest: '摘要',
+      markdown: `# 你好\n\n![示意](${DATA_URI})`,
+      coverImage: { fileData: PNG.toString('base64'), fileName: 'cover.png' },
+    }],
+  }, client);
+
+  assert.deepEqual(
+    client.calls.map((c) => c.path),
+    ['/cgi-bin/media/uploadimg', '/cgi-bin/material/add_material?type=image', '/cgi-bin/draft/add'],
+    '顺序应为：正文图片 → 封面 → 建草稿',
+  );
+  assert.ok(client.calls[0].data.getBuffer().includes(PNG), '正文图片应以 multipart 上传原始字节');
+  assert.equal(client.calls[1].data.type, 'image');
+  assert.ok(client.calls[1].data.media.equals(PNG), '封面应以永久图片素材上传');
+
+  const article = client.calls[2].data.articles[0];
+  assert.equal(article.title, 'MD 标题');
+  assert.equal(article.thumb_media_id, 'COVER_ID', '封面应使用自动上传得到的 mediaId');
+  assert.match(article.content, /^<section style="[^"]+"><h1 style="[^"]+">你好<\/h1>/);
+  assert.match(article.content, /<img src="https:\/\/mmbiz\.qpic\.cn\/mmbiz_png\/body\/1" alt="示意"/);
+
+  assert.deepEqual(jsonOf(result), {
+    action: 'add',
+    mediaId: 'DRAFT_ID',
+    articleCount: 1,
+    images: [{ ref: 'data:image/png', url: BODY_URL }],
+    covers: [COVER],
+  });
+  console.log('✓ 3. 草稿 add：Markdown + 正文图片 + 封面一次到位');
+}
+
+// ---------- 4. markdownFile、外链拒绝、上传前先校验 ----------
+{
+  const dir = await mkdtemp(path.join(tmpdir(), 'wechat-mcp-md-'));
+  try {
+    await mkdir(path.join(dir, 'img'));
+    await writeFile(path.join(dir, 'img', 'a.png'), PNG);
+    await writeFile(path.join(dir, 'post.md'), '# 标题\n\n![x](img/a.png)');
+
+    const client = fakeWechat();
+    const result = await draftMcpTool.handler({
+      action: 'add',
+      articles: [{ title: 'T', markdownFile: path.join(dir, 'post.md'), thumbMediaId: 'THUMB' }],
+    }, client);
+    assert.equal(client.calls[0].path, '/cgi-bin/media/uploadimg', '相对路径应按 Markdown 文件所在目录解析');
+    assert.ok(client.calls[0].data.getBuffer().includes(PNG));
+    assert.match(client.calls[1].data.articles[0].content, /<img src="https:\/\/mmbiz\.qpic\.cn\/mmbiz_png\/body\/1" alt="x"/);
+    assert.deepEqual(jsonOf(result), {
+      action: 'add', mediaId: 'DRAFT_ID', articleCount: 1,
+      images: [{ ref: path.join('img', 'a.png'), url: BODY_URL }],
+      covers: [],
+    });
+
+    // 微信会过滤外链图片：必须本地报错，而不是静默丢图
+    const external = fakeWechat();
+    await assert.rejects(
+      () => draftMcpTool.handler({
+        action: 'add',
+        articles: [{ title: 'T', markdown: '![x](https://example.com/a.png)', thumbMediaId: 'THUMB' }],
+      }, external),
+      /外链|外部链接/,
+      '外链图片应被拒绝',
+    );
+    assert.deepEqual(external.calls, [], '拒绝外链时不应发生任何上传');
+
+    // 标题、摘要等静态字段要在上传之前校验，否则白白留下删不掉的正文图片
+    const invalid = fakeWechat();
+    await assert.rejects(
+      () => draftMcpTool.handler({
+        action: 'add',
+        articles: [{ title: '字'.repeat(33), markdown: `![x](${DATA_URI})`, thumbMediaId: 'THUMB' }],
+      }, invalid),
+      /标题/,
+      '超长标题应报错',
+    );
+    assert.deepEqual(invalid.calls, [], '静态字段不合法时不应上传任何图片');
+
+    await assert.rejects(
+      () => draftMcpTool.handler({
+        action: 'add',
+        articles: [{ title: 'T', content: '<p>a</p>', markdown: '# b', thumbMediaId: 'THUMB' }],
+      }, fakeWechat()),
+      /只能提供一个/,
+      'content 与 markdown 不能同时提供',
+    );
+
+    // 正文图片走 uploadimg：微信限制 jpg/png、1MB 以内
+    await assert.rejects(
+      () => draftMcpTool.handler({
+        action: 'add',
+        articles: [{ title: 'T', markdown: `![x](data:image/png;base64,${Buffer.alloc(1024 * 1024 + 1).toString('base64')})`, thumbMediaId: 'THUMB' }],
+      }, fakeWechat()),
+      /1MB/,
+      '超过 1MB 的正文图片应报错',
+    );
+    await assert.rejects(
+      () => draftMcpTool.handler({
+        action: 'add',
+        articles: [{ title: 'T', markdown: `![x](data:image/gif;base64,${PNG.toString('base64')})`, thumbMediaId: 'THUMB' }],
+      }, fakeWechat()),
+      /jpg|png/i,
+      '非 jpg/png 的正文图片应报错',
+    );
+
+    // 生成的 HTML 带内联样式后变长，仍受微信正文上限约束
+    await assert.rejects(
+      () => draftMcpTool.handler({
+        action: 'add',
+        articles: [{ title: 'T', markdown: Array.from({ length: 600 }, () => '段落').join('\n\n'), thumbMediaId: 'THUMB' }],
+      }, fakeWechat()),
+      /20000/,
+      '超长正文应报错',
+    );
+
+    // Markdown 里的图片路径常按 URL 规则转义（空格写成 %20）
+    await writeFile(path.join(dir, 'img', 'a b.png'), PNG);
+    await writeFile(path.join(dir, 'post2.md'), '![x](img/a%20b.png)');
+    const encoded = fakeWechat();
+    await draftMcpTool.handler({
+      action: 'add',
+      articles: [{ title: 'T', markdownFile: path.join(dir, 'post2.md'), thumbMediaId: 'THUMB' }],
+    }, encoded);
+    assert.ok(encoded.calls[0].data.getBuffer().includes(PNG), '转义过的图片路径应能读到文件');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  console.log('✓ 4. markdownFile 相对图片 / 外链拒绝 / 上传前先校验 / 图片与正文上限');
+}
+
+// ---------- 5. 草稿 update：只传要改的字段，其余保持原样 ----------
+{
+  const stored = {
+    news_item: [{
+      article_type: 'news',
+      title: '旧标题',
+      author: '作者',
+      digest: '摘要',
+      content: '<p>旧正文</p>',
+      content_source_url: 'https://example.com/src',
+      thumb_media_id: 'THUMB',
+      show_cover_pic: 1,
+      need_open_comment: 1,
+      only_fans_can_comment: 0,
+      url: 'https://mp.weixin.qq.com/s/draft',
+    }],
+  };
+  const client = fakeWechat();
+  client.post = async (url, data) => {
+    client.calls.push({ path: url, data });
+    if (url === '/cgi-bin/draft/get') return stored;
+    if (url === '/cgi-bin/draft/update') return { errcode: 0 };
+    if (url === '/cgi-bin/media/uploadimg') return { url: BODY_URL };
+    throw new Error(`unexpected request ${url}`);
+  };
+  const expectedArticle = {
+    article_type: 'news',
+    title: '新标题',
+    author: '作者',
+    digest: '摘要',
+    content: '<p>旧正文</p>',
+    content_source_url: 'https://example.com/src',
+    thumb_media_id: 'THUMB',
+    show_cover_pic: 0,
+    need_open_comment: 1,
+    only_fans_can_comment: 0,
+  };
+
+  const result = await draftMcpTool.handler({
+    action: 'update', mediaId: 'M', index: 0, articles: [{ title: '新标题', showCoverPic: 0 }],
+  }, client);
+  assert.deepEqual(client.calls.map((c) => c.path), ['/cgi-bin/draft/get', '/cgi-bin/draft/update'], '更新前先取回当前文章');
+  // 微信的 update 是整篇覆盖：没传的字段要原样带回去，url 这类非输入字段不能回传
+  assert.deepEqual(client.calls[1].data, { media_id: 'M', index: 0, articles: expectedArticle });
+  assert.deepEqual(jsonOf(result), { action: 'update', mediaId: 'M', index: 0, articleCount: 1, updatedFields: ['title', 'showCoverPic'] });
+
+  // Markdown 改正文：只替换 content，标题、封面、评论开关都保持
+  await draftMcpTool.handler({
+    action: 'update', mediaId: 'M', index: 0, articles: [{ markdown: '# 新正文' }],
+  }, client);
+  const patched = client.calls[3].data.articles;
+  assert.equal(patched.title, '旧标题');
+  assert.equal(patched.thumb_media_id, 'THUMB');
+  assert.match(patched.content, /^<section style="[^"]+"><h1 style="[^"]+">新正文<\/h1><\/section>$/);
+
+  await assert.rejects(
+    () => draftMcpTool.handler({ action: 'update', mediaId: 'M', index: 2, articles: [{ title: 'X' }] }, client),
+    /索引为 2/,
+    '草稿里没有这篇文章时应报错，而不是让微信返回晦涩的错误码',
+  );
+  assert.equal(client.calls.at(-1).path, '/cgi-bin/draft/get', '索引越界时不应发出 update');
+  await assert.rejects(
+    () => draftMcpTool.handler({ action: 'update', mediaId: 'M', index: 0, articles: [{}] }, client),
+    /至少提供一个/,
+    '空更新应报错',
+  );
+  console.log('✓ 5. 草稿 update 只改传入字段，其余保持原样');
+}
+
+// ---------- 6. 读回已发布文章 / 群发状态 ----------
+{
+  const { publishMcpTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/publish-tool.js'));
+  const { massSendMcpTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/mass-send-tool.js'));
+
+  const publishCalls = [];
+  const published = await publishMcpTool.handler({ action: 'get_article', articleId: 'ART' }, {
+    post: async (url, data) => {
+      publishCalls.push({ url, data });
+      return {
+        news_item: [{
+          title: 'T', author: 'A', digest: 'D', content: '<p>c</p>', content_source_url: 'https://example.com/src',
+          thumb_media_id: 'TH', thumb_url: 'https://mmbiz.qpic.cn/thumb', url: 'https://mp.weixin.qq.com/s/1',
+          need_open_comment: 1, only_fans_can_comment: 0, is_deleted: false,
+        }],
+      };
+    },
+  });
+  assert.deepEqual(publishCalls, [{ url: '/cgi-bin/freepublish/getarticle', data: { article_id: 'ART' } }]);
+  assert.deepEqual(jsonOf(published), {
+    action: 'get_article', articleId: 'ART', articleCount: 1,
+    articles: [{
+      index: 0, title: 'T', author: 'A', digest: 'D', content: '<p>c</p>', contentSourceUrl: 'https://example.com/src',
+      thumbMediaId: 'TH', thumbUrl: 'https://mmbiz.qpic.cn/thumb', url: 'https://mp.weixin.qq.com/s/1',
+      needOpenComment: 1, onlyFansCanComment: 0, isDeleted: false,
+    }],
+  });
+  await assert.rejects(
+    () => publishMcpTool.handler({ action: 'get_article' }, { post: async () => ({}) }),
+    /articleId/,
+    '读回已发布文章必须带 articleId',
+  );
+
+  const massCalls = [];
+  const status = await massSendMcpTool.handler({ action: 'get_mass_status', msgId: 198 }, {
+    post: async (url, data) => { massCalls.push({ url, data }); return { msg_id: 198, msg_status: 'SENDING' }; },
+  });
+  assert.deepEqual(massCalls, [{ url: '/cgi-bin/message/mass/get', data: { msg_id: 198 } }]);
+  assert.deepEqual(jsonOf(status), { action: 'get_mass_status', msgId: 198, status: 'SENDING', statusText: '发送中' });
+
+  // 群发是异步的：发送结果里要告诉调用方怎么查
+  const sent = jsonOf(await massSendMcpTool.handler({
+    action: 'send_by_tag', msgtype: 'text', isToAll: true, content: 'hi',
+  }, {
+    sendMassMessageByTag: async () => ({ msgId: 7 }),
+  }));
+  assert.equal(sent.msgId, 7);
+  assert.match(sent.note, /get_mass_status/);
+  console.log('✓ 6. 读回已发布文章 / 查询群发状态');
+}
+
+console.log('\n全部检查通过。');

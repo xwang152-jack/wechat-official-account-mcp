@@ -46,12 +46,13 @@ const SPECS: Array<[string, string | null, ActionMode, string]> = [
   ['wechat_draft', 'get', 'r', '获取草稿详情'],
   ['wechat_draft', 'list', 'r', '获取草稿列表（分页）'],
   ['wechat_draft', 'count', 'r', '获取草稿总数'],
-  ['wechat_draft', 'update', 'd', '按索引更新草稿中的指定文章（整篇覆盖，未提供的字段会被清空；改前先用 get 取回全文）'],
+  ['wechat_draft', 'update', 'd', '按索引更新草稿中的指定文章（只传要改的字段，未传字段保持不变；正文可直接给 markdown）'],
   ['wechat_draft', 'delete', 'd', '删除草稿'],
 
   // ── 发布 ──────────────────────────────────────────────────
   ['wechat_publish', 'submit', 'w', '将草稿提交发布（异步，需轮询状态）'],
   ['wechat_publish', 'get', 'r', '查询发布任务状态与详情'],
+  ['wechat_publish', 'get_article', 'r', '读回已发布文章的完整内容（标题、正文、封面、链接），按 articleId'],
   ['wechat_publish', 'list', 'r', '获取已成功发布的消息列表'],
   ['wechat_publish', 'delete', 'd', '按 article_id + index（从 1 开始）删除已发布文章，操作不可逆'],
 
@@ -110,6 +111,7 @@ const SPECS: Array<[string, string | null, ActionMode, string]> = [
   ['wechat_mass_send', 'send_by_tag', 'w', '按标签群发消息'],
   ['wechat_mass_send', 'send_by_openid', 'w', '按 OpenID 列表群发消息（仅认证服务号，2~10000 人）'],
   ['wechat_mass_send', 'preview', 'w', '预览群发消息（会真实发送给指定用户查看样式）'],
+  ['wechat_mass_send', 'get_mass_status', 'r', '查询群发消息的发送状态（发送中 / 成功 / 失败 / 已删除）'],
   ['wechat_mass_send', 'delete', 'd', '删除群发消息'],
   ['wechat_auto_reply', 'get_current_info', 'r', '查询当前自动回复规则（关注回复、消息回复、关键词回复）'],
   ['wechat_kf_account', 'get_list', 'r', '获取客服账号列表'],

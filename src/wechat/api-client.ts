@@ -140,12 +140,12 @@ export class WechatApiClient {
     return this.authManager;
   }
 
-  async readLocalMedia(filePath: string, maxBytes: number): Promise<{ buffer: Buffer; fileName: string }> {
+  async readLocalMedia(filePath: string, maxBytes: number): Promise<{ buffer: Buffer; fileName: string; resolvedPath: string }> {
     if (!this.allowLocalFiles) {
       throw new Error('filePath is disabled over HTTP and SSE; upload using fileData or the HTTP /upload endpoint');
     }
     const { buffer, resolvedPath } = await readLocalFile(filePath, maxBytes);
-    return { buffer, fileName: basename(resolvedPath) };
+    return { buffer, fileName: basename(resolvedPath), resolvedPath };
   }
 
   /**
