@@ -20,7 +20,7 @@ const { WechatApiClient } = await import(
 
 /** 构造一个真实客户端，仅把底层 HTTP 层替换为固定响应 */
 function clientReturning(payload) {
-  const c = new WechatApiClient({ getAccessToken: async () => ({ accessToken: 't' }) });
+  const c = new WechatApiClient({ getConfigRevision: () => 0, getAccessToken: async () => ({ accessToken: 't' }) });
   c.httpClient = {
     get: async () => ({ data: payload }),
     post: async () => ({ data: payload }),
@@ -106,7 +106,7 @@ function clientReturning(payload) {
 // 6. 群发：请求体必须转 snake_case，响应 msg_id 必须映射回 msgId
 {
   let sentBody = null;
-  const c = new WechatApiClient({ getAccessToken: async () => ({ accessToken: 't' }) });
+  const c = new WechatApiClient({ getConfigRevision: () => 0, getAccessToken: async () => ({ accessToken: 't' }) });
   c.httpClient = {
     post: async (_url, body) => { sentBody = body; return { data: { errcode: 0, errmsg: 'ok', msg_id: 42, msg_data_id: 7 } }; },
   };
@@ -128,6 +128,7 @@ function clientReturning(payload) {
 {
   let menuBody = null;
   const menuClient = new WechatApiClient({
+    getConfigRevision: () => 0,
     getAccessToken: async () => ({ accessToken: 't' }), getAppId: () => 'wx',
   });
   menuClient.httpClient = { post: async (_u, body) => { menuBody = body; return { data: { errcode: 0 } }; } };
@@ -155,7 +156,7 @@ function clientReturning(payload) {
   assert.equal(JSON.parse(got.content[0].text).supported, false, '临时素材下载应如实返回 supported:false');
 
   // 永久素材：JSON 类型正常解析，图片/语音等二进制返回 binary 标记
-  const c = new WechatApiClient({ getAccessToken: async () => ({ accessToken: 't' }) });
+  const c = new WechatApiClient({ getConfigRevision: () => 0, getAccessToken: async () => ({ accessToken: 't' }) });
   c.httpClient = {
     post: async () => ({
       data: Buffer.from('{"news_item":[]}'),

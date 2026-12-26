@@ -8,10 +8,6 @@ set -e  # 遇到错误时退出
 echo "🚀 开始构建微信公众号MCP项目..."
 echo "🚀 Starting WeChat Official Account MCP project build..."
 
-# 清理之前的构建
-echo "🧹 清理构建目录..."
-rm -rf dist
-
 # 检查TypeScript配置
 echo "🔍 检查TypeScript配置..."
 npm run check
@@ -19,16 +15,11 @@ npm run check
 # 运行linting
 echo "🔍 运行代码检查..."
 echo "🔍 Running code checks..."
-echo "⚠️  跳过lint检查以专注打包测试"
-echo "⚠️  Skipping lint check to focus on packaging test"
+npm run lint
 
 # 构建项目
 echo "📦 编译TypeScript代码..."
 npm run build:prod
-
-# 设置CLI可执行权限
-echo "⚙️ 设置CLI可执行权限..."
-chmod +x dist/src/cli.js
 
 # 验证构建结果
 echo "✅ 验证构建结果..."

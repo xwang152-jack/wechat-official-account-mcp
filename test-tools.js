@@ -68,7 +68,7 @@ function exposedSpecs(domain, kind) {
 }
 
 for (const tool of PUBLIC_TOOLS) {
-  const opts = tool.inputSchema?.action?._def?.values;
+  const opts = tool.inputSchema?.action?.options;
   const actions = Array.isArray(opts) ? opts : null;
   if (!actions) continue;
 
@@ -90,7 +90,7 @@ console.log('✅ 读写分离！所有只读工具不含任何写操作');
 // ---- 动作目录覆盖完整性：实现层每个工具的每个 action 都必须在目录中登记 ----
 let catalogGaps = [];
 for (const tool of mcpTools) {
-  const opts = tool.inputSchema?.action?._def?.values;
+  const opts = tool.inputSchema?.action?.options;
   const actions = Array.isArray(opts) ? opts : null;
   if (!actions) {
     if (!ACTION_CATALOG.some((s) => s.id === tool.name)) catalogGaps.push(`${tool.name}（单操作工具未登记）`);
@@ -112,7 +112,7 @@ for (const spec of ACTION_CATALOG) {
     implGaps.push(`${spec.id}（工具未注册）`);
     continue;
   }
-  const opts = tool.inputSchema?.action?._def?.values;
+  const opts = tool.inputSchema?.action?.options;
   if (spec.action === null) {
     if (Array.isArray(opts) || spec.id !== tool.name) implGaps.push(spec.id);
   } else if (!Array.isArray(opts) || !opts.includes(spec.action)) {

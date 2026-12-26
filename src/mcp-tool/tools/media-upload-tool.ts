@@ -2,7 +2,7 @@ import { WechatApiClient } from '../../wechat/api-client.js';
 import { WechatToolResult, McpTool } from '../types.js';
 import { z } from 'zod';
 import FormData from 'form-data';
-import { mediaIdSchema, FILE_SIZE_LIMITS, validateFilePath } from '../../utils/validation.js';
+import { mediaIdSchema, FILE_SIZE_LIMITS } from '../../utils/validation.js';
 import { jsonResult, failureResult } from '../json-result.js';
 
 // 媒体上传工具参数Schema
@@ -35,6 +35,7 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
 
       let uploadData: Buffer;
       let uploadFileName: string;
+      const fileSizeLimit = FILE_SIZE_LIMITS[type];
 
       if (fileData) {
         // 从 base64 数据上传
@@ -42,14 +43,12 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
         uploadFileName = fileName || `media.${type === 'image' ? 'jpg' : type === 'voice' ? 'mp3' : type === 'video' ? 'mp4' : 'jpg'}`;
       } else {
         // 从文件路径上传
-        const resolvedPath = validateFilePath(filePath!);
-        const { readFile } = await import('fs/promises');
-        uploadData = await readFile(resolvedPath);
-        uploadFileName = fileName || resolvedPath.split('/').pop() || 'media';
+        const local = await apiClient.readLocalMedia(filePath!, fileSizeLimit);
+        uploadData = local.buffer;
+        uploadFileName = fileName || local.fileName;
       }
 
       // 验证文件大小
-      const fileSizeLimit = FILE_SIZE_LIMITS[type];
       if (uploadData.length > fileSizeLimit) {
         const maxSizeMB = (fileSizeLimit / (1024 * 1024)).toFixed(2);
         const actualSizeMB = (uploadData.length / (1024 * 1024)).toFixed(2);
@@ -126,7 +125,7 @@ export const mediaUploadTool: McpTool = {
   inputSchema: {
     action: z.enum(['upload', 'get', 'list']).describe('操作类型：upload-上传素材, get-获取素材, list-列表素材'),
     type: z.enum(['image', 'voice', 'video', 'thumb']).optional().describe('素材类型：image-图片, voice-语音, video-视频, thumb-缩略图'),
-    filePath: z.string().optional().describe('本地文件路径（upload操作可选）'),
+    filePath: z.string().optional().describe('stdio 下的本地文件路径；HTTP/SSE 请传 fileData'),
     fileData: z.string().optional().describe('Base64编码的文件数据（upload操作可选，与filePath二选一）'),
     fileName: z.string().optional().describe('文件名（upload操作可选）'),
     mediaId: z.string().optional().describe('媒体文件ID（get操作必需）'),

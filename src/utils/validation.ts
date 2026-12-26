@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import path from 'path';
-import { realpathSync, statSync } from 'fs';
+import { constants, realpathSync, statSync } from 'fs';
+import { open } from 'node:fs/promises';
 
 /**
  * 文件类型白名单
@@ -66,8 +67,6 @@ export function sanitizeHtmlContent(content: string): string {
  *
  * 拒绝 .. 段、隐藏文件/目录（.env、.ssh、data/.secret-key 等凭据）和系统目录；
  * 先用 realpath 解析再判断，符号链接无法绕过。
- * shortcut: 仍允许读取任意非隐藏媒体文件，包括 data/wechat-mcp.db；
- *           若要把本地文件访问限制在某个目录，改为按配置的根目录做前缀校验。
  */
 export function validateFilePath(filePath: string): string {
   if (filePath.split(/[\\/]+/).includes('..')) {
@@ -95,7 +94,7 @@ export function validateFilePath(filePath: string): string {
     throw new Error('不允许访问系统目录');
   }
 
-  let isFile = false;
+  let isFile: boolean;
   try {
     isFile = statSync(resolved).isFile();
   } catch {
@@ -106,6 +105,34 @@ export function validateFilePath(filePath: string): string {
   }
 
   return resolved;
+}
+
+export async function readLocalFile(filePath: string, maxBytes: number) {
+  const resolvedPath = validateFilePath(filePath);
+  const handle = await open(resolvedPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      throw new Error('路径必须指向普通文件');
+    }
+    if (stat.size > maxBytes) {
+      throw new Error(`文件大小不能超过 ${maxBytes} 字节`);
+    }
+    // 多读一字节以发现读取期间增长的文件，内存使用仍受上限约束。
+    const buffer = Buffer.alloc(stat.size + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, size, buffer.length - size, null);
+      if (bytesRead === 0) break;
+      size += bytesRead;
+    }
+    if (size > stat.size) {
+      throw new Error('文件在读取期间发生变化');
+    }
+    return { resolvedPath, buffer: buffer.subarray(0, size) };
+  } finally {
+    await handle.close();
+  }
 }
 
 /**

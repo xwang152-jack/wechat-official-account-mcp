@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +32,7 @@ const proc = spawn('node', [path.join(root, 'dist/src/cli.js'), 'mcp',
   env: {
     ...process.env,
     MCP_HTTP_TOKEN: TOKEN,
+    CORS_ORIGIN: 'https://claude.ai',
     DB_PATH: dbPath,
     WECHAT_MCP_SECRET_KEY: 'verify-only-key',
   },
@@ -58,15 +60,62 @@ try {
   assert.equal(badToken.status, 401, '/sse 错误 token 应为 401');
   console.log('✓ /sse 错误 token → 401');
 
-  const ac = new AbortController();
+  const forbidden = await fetch(`${BASE}/sse`, {
+    headers: { Authorization: `Bearer ${TOKEN}`, Origin: 'https://unlisted.example' },
+    signal: AbortSignal.timeout(2000),
+  });
+  await forbidden.body?.cancel();
+  assert.equal(forbidden.status, 403);
+  const malformed = await fetch(`${BASE}/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{',
+  });
+  assert.equal(malformed.status, 401, 'SSE 应先鉴权，再解析请求体');
+  const authorizedMalformed = await fetch(`${BASE}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+    body: '{',
+  });
+  assert.equal(authorizedMalformed.status, 400);
+  assert.deepEqual(await authorizedMalformed.json(), { error: 'Invalid request body' });
+  console.log('✓ SSE 拒绝白名单外来源并在解析消息前验证令牌');
+
   const ok = await fetch(`${BASE}/sse`, {
-    headers: { Authorization: `Bearer ${TOKEN}` },
-    signal: ac.signal,
+    headers: { Authorization: `Bearer ${TOKEN}`, Origin: 'https://claude.ai' },
+    signal: AbortSignal.timeout(8000),
   });
   assert.equal(ok.status, 200, '/sse 正确 token 应建立事件流');
   assert.match(ok.headers.get('content-type') || '', /text\/event-stream/);
-  ac.abort();
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://claude.ai');
   console.log('✓ /sse 正确 token → 事件流');
+
+  const reader = ok.body.pipeThrough(new TextDecoderStream()).getReader();
+  let events = '';
+  const readUntil = async (pattern) => {
+    while (!pattern.test(events)) {
+      const { value, done } = await reader.read();
+      assert.ok(!done, 'SSE 事件流提前关闭');
+      events += value;
+    }
+  };
+  await readUntil(/event: endpoint\ndata: [^\n]+\n/);
+  const endpoint = events.match(/event: endpoint\ndata: ([^\n]+)\n/)[1];
+  const deniedMessage = await fetch(new URL(endpoint, BASE), {
+    method: 'POST',
+    headers: { Origin: 'https://unlisted.example', Authorization: `Bearer ${TOKEN}` },
+    body: '{',
+  });
+  assert.equal(deniedMessage.status, 403);
+  const initialize = await fetch(new URL(endpoint, BASE), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'verify', version: '1.0' } },
+    }),
+  });
+  assert.equal(initialize.status, 202);
+  await readUntil(/WeChat Official Account MCP Server/);
+  console.log('✓ SSE 会话可接收 /messages 请求并返回协议响应');
 
   const msgNoToken = await fetch(`${BASE}/messages?sessionId=x`, {
     method: 'POST',
@@ -82,6 +131,12 @@ try {
   });
   assert.equal(msg.status, 400, '/messages 缺少 sessionId 应为 400');
   console.log('✓ /messages 无 token → 401；缺 sessionId → 400');
+
+  const exited = once(proc, 'exit', { signal: AbortSignal.timeout(7000) });
+  proc.kill();
+  const [code] = await exited;
+  assert.equal(code, 0, '服务应主动关闭 SSE 流再退出');
+  console.log('✓ SSE 有活动会话时可以优雅退出');
 
   console.log('\nSSE 传输检查全部通过。');
 } catch (err) {

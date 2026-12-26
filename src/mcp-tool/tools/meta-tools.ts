@@ -68,13 +68,13 @@ function makeExecutor(kind: 'read' | 'write'): McpTool {
     inputSchema: {
       action_id: z.string().min(1)
         .describe('动作 ID，形如 wechat_menu.create。从 search_actions 的返回中获取'),
-      params: z.record(z.unknown()).optional()
+      params: z.record(z.string(), z.unknown()).optional()
         .describe('该动作的业务参数对象。各参数含义见该动作所属工具的说明；省略则为空对象'),
     },
     handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
       const { action_id, params: actionParams } = z.object({
         action_id: z.string().min(1),
-        params: z.record(z.unknown()).optional(),
+        params: z.record(z.string(), z.unknown()).optional(),
       }).parse(params);
 
       const spec = getActionSpec(action_id);

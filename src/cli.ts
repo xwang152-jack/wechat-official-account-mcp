@@ -28,19 +28,24 @@ program
 
     if (!appId || !appSecret) {
       logger.error('App ID and App Secret are required');
-      logger.info('Usage: WECHAT_APP_ID=<app_id> WECHAT_APP_SECRET=<app_secret> npx wechat-mcp mcp');
+      logger.info('Usage: WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret npx wechat-official-account-mcp mcp');
       process.exit(1);
     }
 
     const validModes = ['stdio', 'http', 'sse'] as const;
-    const validatedMode = validModes.includes(mode as any) ? mode as 'stdio' | 'http' | 'sse' : 'stdio';
-    const validatedPort = port ? String(parseInt(port, 10) || 3000) : '3000';
+    const validatedMode = validModes.find(value => value === mode);
+    if (!validatedMode) {
+      throw new Error(`Invalid mode "${mode}". Expected stdio, http or sse.`);
+    }
+    if (validatedMode !== 'stdio' && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
+      throw new Error(`Invalid port "${port}". Expected an integer from 1 to 65535.`);
+    }
 
     const serverOptions: McpServerOptions = {
       appId,
       appSecret,
       mode: validatedMode,
-      port: validatedPort,
+      port,
       host: host || '0.0.0.0',
     };
 
@@ -70,8 +75,7 @@ program
     console.log('WeChat Official Account MCP Server');
     console.log('');
     console.log('Usage:');
-    console.log('  WECHAT_APP_ID=wx1234567890 WECHAT_APP_SECRET=abcdef1234567890 npx wechat-mcp mcp');
-    console.log('  npx wechat-mcp mcp -a <app_id> -s <app_secret>');
+    console.log('  WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret npx wechat-official-account-mcp mcp');
     console.log('');
     console.log('Options:');
     console.log('  -a, --app-id <appId>        WeChat App ID');
@@ -84,16 +88,14 @@ program
     console.log('  WECHAT_APP_ID               WeChat App ID');
     console.log('  WECHAT_APP_SECRET           WeChat App Secret');
     console.log('  WECHAT_MCP_SECRET_KEY       Storage encryption key');
-    console.log('  MCP_HTTP_TOKEN              Bearer token required by --mode http (set this before exposing publicly)');
-    console.log('  CORS_ORIGIN                 Comma-separated origin allowlist for --mode http');
-    console.log('');
-    console.log('Examples:');
-    console.log('  WECHAT_APP_ID=wx1234567890 WECHAT_APP_SECRET=abcdef1234567890 npx wechat-mcp mcp');
-    console.log('  npx wechat-mcp mcp -a wx1234567890 -s abcdef1234567890');
-    console.log('  MCP_HTTP_TOKEN=$(openssl rand -hex 32) npx wechat-mcp mcp -a wx... -s ... -m http -p 3001');
+    console.log('  MCP_HTTP_TOKEN              Bearer token for HTTP and SSE');
+    console.log('  CORS_ORIGIN                 Browser origin allowlist for HTTP and SSE (comma-separated)');
   });
 
-program.parse();
+await program.parseAsync().catch(error => {
+  logger.error('Failed to run MCP command:', error);
+  process.exitCode = 1;
+});
 
 // 全局错误处理
 process.on('uncaughtException', (error) => {

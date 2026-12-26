@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is a WeChat Official Account MCP (Model Context Protocol) server that provides AI applications like Claude Desktop, Cursor, and Trae AI with seamless integration to WeChat Official Account APIs. The project implements MCP tools for managing WeChat media, drafts, and publishing functionality.
 
-**Tech Stack**: Node.js 20.17+, TypeScript, MCP SDK, SQLite, Axios, Zod, Express (HTTP/SSE transports), crypto-js (for encryption)
+**Tech Stack**: Node.js 22.13+ in the 22.x series or Node.js 24+, TypeScript, MCP SDK, SQLite, Axios, Zod, Express (HTTP/SSE transports), Node.js crypto
 
 ## Essential Commands
 
@@ -54,7 +54,7 @@ npx wechat-official-account-mcp mcp -a <app_id> -s <app_secret>
 
 ```bash
 # Local package testing
-npm run pack:test
+npm pack
 
 # Dry run pack (show what would be included)
 npm run pack:dry
@@ -88,7 +88,7 @@ Deployment is **single-tenant self-hosted by design**. Multi-tenant hosting was 
 **Service Layer**:
 - `src/auth/auth-manager.ts` - Manages WeChat credentials and Access Token lifecycle (with auto-refresh)
 - `src/wechat/api-client.ts` - Axios-based HTTP client with automatic token injection via request interceptor
-- `src/storage/storage-manager.ts` - SQLite persistence with optional AES-256 encryption
+- `src/storage/storage-manager.ts` - SQLite persistence with AES-256-GCM for new credentials and legacy ciphertext support
 
 **Utilities** (`src/utils/`):
 - `logger.ts` - Logging utility with debug/info/error levels
@@ -135,17 +135,18 @@ export const toolName: McpTool = {
 
 ### Security Features
 
-- **Encryption**: AES-256 encryption is always on. Set `WECHAT_MCP_SECRET_KEY` to override the auto-generated key (otherwise `data/.secret-key` is created with 0600). Encrypted values are stored with `enc:` prefix in the database.
-- **CORS**: Configure `CORS_ORIGIN` as comma-separated whitelist for the HTTP and SSE transports (e.g., `https://domain1.com,https://domain2.com`). **Never use `*` in production**.
+- **Encryption** uses AES-256-GCM for new writes with an `enc:v2:` prefix. Existing `enc:` values are readable. Set `WECHAT_MCP_SECRET_KEY` to override the local key. The generated `data/.secret-key` uses mode 0600.
+- **Origin validation** checks any supplied Origin against `CORS_ORIGIN`, a comma-separated list of HTTP(S) origins. Requests with an unlisted Origin receive HTTP 403.
 - **Input Validation**: All tool inputs validated with Zod schemas; HTML content sanitized using `sanitizeHtmlContent()` to remove script/iframe/embed/object tags (attribute-level JS is left to WeChat's own editor stripping)
 - **Log Sanitization**: Error logs only include status codes/messages, never full response bodies or sensitive data (see `src/wechat/api-client.ts` response interceptor)
-- **Token Management**: Access tokens auto-refresh 5 minutes before expiry; uses a promise lock (`refreshPromise`) to prevent concurrent refresh attempts
+- **Token management** shares pending token reads and serializes token refreshes with credential changes. Requests rejected after an account switch must be initiated again under the intended account.
+- **Local media** uses `WechatApiClient.readLocalMedia()` for bounded stdio file reads. HTTP and SSE callers send `fileData`. Streamable HTTP also provides `POST /upload` for permanent media.
 - **File Type Whitelisting**: Media uploads validated against `ALLOWED_MEDIA_TYPES` whitelist in `utils/validation.ts`
 
 ### Storage Schema
 
 SQLite database at `./data/wechat-mcp.db` with tables:
-- `config` - App credentials (encrypted if secret key set)
+- `config` - App credentials with encrypted secrets
 - `access_tokens` - Token cache with expiry tracking
 - `media` - Temporary media tracking
 - `permanent_media` - Permanent material library
@@ -184,7 +185,8 @@ Rules when changing this:
 - **CLI Executable**: The `postbuild` script ensures `dist/src/cli.js` has executable permissions (`chmod +x`)
 - **API Client Pattern**: The `WechatApiClient` class has automatic token injection via request interceptor - never manually add `access_token` to URLs
 - **Storage**: SQLite database at `./data/wechat-mcp.db` (auto-created on first run); the `data/` directory is gitignored
-- **Testing**: No Jest/Vitest suite exists. `npm test` runs `build:prod`, `test-tools.js` (tool registration, read/write separation, stdio log channel) and the in-process checks in `scripts/verify-upgrade.mjs` / `verify-api-normalization.mjs`. `npm run verify` also runs `verify-mcp-protocol.mjs`, `verify-http-transport.mjs` and `verify-sse-transport.mjs`, which spawn the real CLI against a temporary `DB_PATH` (never the developer's `./data/wechat-mcp.db`).
+- **Testing** uses `npm test` or `npm run verify`. Both build the production artifact and run the tool, API and transport checks. The CLI tests use temporary databases.
+- **SQLite** uses Node's built-in `node:sqlite` module and opens the existing database directly.
 
 ## Testing & Quality
 

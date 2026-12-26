@@ -1,5 +1,12 @@
 # Changelog
 
+## 未发布
+
+- HTTP/SSE 拒绝白名单外的 Origin，SSE 在解析消息前鉴权并支持关闭活动流。CLI 对无效模式、端口和监听失败返回非零退出码。
+- HTTP/SSE 素材上传使用 `fileData` 或 HTTP `/upload`。stdio 的 `filePath` 读取受素材大小限制。
+- 账号切换与 token 刷新按顺序执行，拒绝跨账号重试。新写入的凭据使用 AES-256-GCM，兼容读取旧密文。
+- 最低 Node.js 版本升至 22.13。迁移到内置 `node:sqlite` 并兼容现有数据库，升级 Zod。新增 CI，`npm test` 默认包含三种传输验证。
+
 ## v2.3.1 (2026-12-10)
 
 ### 全面评审修复（安全 / 正确性 / 协议）

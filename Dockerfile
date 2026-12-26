@@ -1,14 +1,13 @@
 # ---- 构建阶段 ----
-FROM node:22-bookworm AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-# sqlite3 为原生模块：优先下载预编译产物，失败时回退 node-gyp 编译
 RUN npm ci
 
 COPY tsconfig.json tsconfig.prod.json ./
 COPY src ./src
-RUN npm run build:prod
+RUN npm run build:prod && npm prune --omit=dev
 
 # ---- 运行阶段 ----
 FROM node:22-bookworm-slim AS runtime
@@ -16,16 +15,12 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-# 不装 python3/make/g++：sqlite3 v6 是 N-API 模块，bookworm 上可直接取得预编译产物。
-# 若某平台无对应预编译包导致 npm ci 失败，再补上构建工具（注意会显著拖长构建时间）：
-#   RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
-
+COPY package.json ./
+COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 
 # 数据目录需可写（SQLite 库与自动生成的加密密钥文件都落在这里）
-RUN mkdir -p /app/data && chown -R node:node /app
+RUN mkdir -p /app/data && chown node:node /app/data
 USER node
 
 EXPOSE 3000

@@ -1,7 +1,14 @@
 import axios, { AxiosInstance } from 'axios';
 import FormData from 'form-data';
+import { basename } from 'node:path';
 import { AuthManager } from '../auth/auth-manager.js';
 import { logger } from '../utils/logger.js';
+import { readLocalFile } from '../utils/validation.js';
+
+interface WechatRequestState {
+  _authRevision?: number;
+  _tokenRetried?: boolean;
+}
 
 /**
  * 微信公众号 API 客户端
@@ -11,7 +18,7 @@ export class WechatApiClient {
   private authManager: AuthManager;
   private httpClient: AxiosInstance;
 
-  constructor(authManager: AuthManager) {
+  constructor(authManager: AuthManager, private readonly allowLocalFiles = true) {
     this.authManager = authManager;
     this.httpClient = axios.create({
       baseURL: 'https://api.weixin.qq.com',
@@ -19,11 +26,16 @@ export class WechatApiClient {
     });
 
     // 请求拦截器：自动添加 access_token
-    this.httpClient.interceptors.request.use(async (config) => {
+    this.httpClient.interceptors.request.use(async (request) => {
+      const config = request as typeof request & WechatRequestState;
       if (config.url && !config.url.includes('access_token=')) {
+        config._authRevision ??= this.authManager.getConfigRevision();
         const tokenInfo = await this.authManager.getAccessToken();
+        if (config._authRevision !== this.authManager.getConfigRevision()) {
+          throw new Error('公众号配置已变更，请确认当前公众号后重新发起操作');
+        }
         const separator = config.url.includes('?') ? '&' : '?';
-        config.url += `${separator}access_token=${tokenInfo.accessToken}`;
+        config.url += `${separator}access_token=${encodeURIComponent(tokenInfo.accessToken)}`;
       }
       return config;
     });
@@ -63,12 +75,13 @@ export class WechatApiClient {
           errcode = (data as { errcode?: number }).errcode;
         }
 
-        const config = response.config as typeof response.config & { _tokenRetried?: boolean };
+        const config = response.config as typeof response.config & WechatRequestState;
         if (errcode !== undefined && TOKEN_ERRCODES.has(errcode) && !config._tokenRetried) {
           config._tokenRetried = true;
           logger.warn(`Wechat API token rejected (errcode ${errcode}), refreshing and retrying once`);
-          const usedToken = /[?&]access_token=([^&]*)/.exec(config.url ?? '')?.[1];
-          await this.authManager.refreshAccessTokenOnce(usedToken);
+          const query = new URLSearchParams(config.url?.split('?')[1]);
+          const usedToken = query.get('access_token') ?? undefined;
+          await this.authManager.refreshAccessTokenOnce(usedToken, config._authRevision);
           // form-data 是单次可读流，重放只会发出空 body；刷新缓存后由调用方决定是否重试
           if (config.data instanceof FormData || typeof (config.data as { pipe?: unknown })?.pipe === 'function') {
             return response;
@@ -84,6 +97,7 @@ export class WechatApiClient {
       },
       (error) => {
         const { response, config } = error ?? {};
+        if (!config) throw error;
         // 只取路径：config.url 带 access_token 查询串
         const endpoint = `${config?.method?.toUpperCase()} ${(config?.url ?? '').split('?')[0]}`;
 
@@ -124,6 +138,14 @@ export class WechatApiClient {
 
   getAuthManager(): AuthManager {
     return this.authManager;
+  }
+
+  async readLocalMedia(filePath: string, maxBytes: number): Promise<{ buffer: Buffer; fileName: string }> {
+    if (!this.allowLocalFiles) {
+      throw new Error('filePath is disabled over HTTP and SSE; upload using fileData or the HTTP /upload endpoint');
+    }
+    const { buffer, resolvedPath } = await readLocalFile(filePath, maxBytes);
+    return { buffer, fileName: basename(resolvedPath) };
   }
 
   /**

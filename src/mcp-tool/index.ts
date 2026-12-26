@@ -18,9 +18,9 @@ export class WechatMcpTool {
   private initialized = false;
   private enabledTools: string[] = [];
 
-  constructor(authManager: AuthManager) {
+  constructor(authManager: AuthManager, allowLocalFiles = true) {
     this.authManager = authManager;
-    this.apiClient = new WechatApiClient(this.authManager);
+    this.apiClient = new WechatApiClient(this.authManager, allowLocalFiles);
   }
 
   /**
@@ -78,7 +78,7 @@ export class WechatMcpTool {
     const mcpTool = mcpTools.find(t => t.name === name);
     if (mcpTool) {
       try {
-        logger.info(`Calling MCP tool: ${name}`, { args, argsType: typeof args, argsKeys: Object.keys(args || {}) });
+        logger.info(`Calling MCP tool: ${name}`);
         const result = await mcpTool.handler(args, this.apiClient);
         logger.info(`MCP Tool '${name}' executed successfully`);
         return result;
@@ -92,7 +92,7 @@ export class WechatMcpTool {
     const wechatTool = wechatTools.find(t => t.name === name);
     if (wechatTool) {
       try {
-        logger.info(`Calling WeChat tool: ${name}`, { args, argsType: typeof args, argsKeys: Object.keys(args || {}) });
+        logger.info(`Calling WeChat tool: ${name}`);
         const result = await wechatTool.handler({
           args,
           apiClient: this.apiClient,
@@ -144,7 +144,7 @@ export class WechatMcpTool {
         {
           description: tool.description,
           inputSchema: tool.inputSchema,
-          // 注解决定 Claude 的自动授权：只读工具免逐次确认，破坏性工具必定弹确认
+          // 向客户端标注工具可能产生的副作用。
           annotations: PUBLIC_ANNOTATIONS[tool.name]
         },
         async (params, _extra) => {
