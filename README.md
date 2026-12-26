@@ -1,21 +1,19 @@
 # 微信公众号 MCP 服务
 
-为 AI 应用（Claude Desktop、Cursor 等）提供微信公众号 API 集成的 MCP 服务。
+通过 Claude Desktop、Cursor 等 MCP 客户端管理微信公众号的草稿、发布和素材，也可查询粉丝、评论和运营数据。
 
-[更新日志](./CHANGELOG.md) · [开发者指南](./CLAUDE.md)
+[npm 包](https://www.npmjs.com/package/wechat-official-account-mcp) · [GitHub Releases](https://github.com/xwang152-jack/wechat-official-account-mcp/releases) · [更新日志](./CHANGELOG.md)
 
-- **运行时**: Node.js 22.13 及后续 22.x，或 Node.js 24+
-- **协议**: MCP (Model Context Protocol) · **存储**: Node.js 内置 SQLite · **语言**: TypeScript
+## 接入前准备
 
----
+- **运行时**为 Node.js 22.13 及后续 22.x，或 Node.js 24+。
+- 在微信公众平台的「开发 → 基本配置」获取公众号的 AppID 和 AppSecret。
+- 将实际运行本服务的机器出口 IP 加入公众号的 IP 白名单。本地接入使用本机出口 IP，远程部署使用服务器出口 IP。
+- 客户端在本机启动服务时使用 [stdio](#本地接入)。独立服务器或多客户端连接时使用 [Streamable HTTP](#远程部署)。
 
-## 快速开始
+## 本地接入
 
-```bash
-WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret npx wechat-official-account-mcp mcp
-```
-
-接入 Claude Desktop，在 `claude_desktop_config.json` 中添加：
+以 Claude Desktop 为例，在 `claude_desktop_config.json` 中添加以下配置，替换公众号凭据并重启客户端。
 
 ```json
 {
@@ -24,89 +22,129 @@ WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret npx wechat-official-
       "command": "npx",
       "args": ["-y", "wechat-official-account-mcp", "mcp"],
       "env": {
-        "WECHAT_APP_ID": "<your_app_id>",
-        "WECHAT_APP_SECRET": "<your_app_secret>"
+        "WECHAT_APP_ID": "your_app_id",
+        "WECHAT_APP_SECRET": "your_app_secret"
       }
     }
   }
 }
 ```
 
-> 推荐用环境变量而非 `-a/-s` 参数传 AppSecret，避免密钥出现在进程命令行里。
+接入后调用 `wechat_content_read` 执行 `{"action":"count"}`。返回草稿数量表示客户端已通过 MCP 连通微信上游，数量为 `0` 也是有效结果。
 
-凭据会存入 `./data/wechat-mcp.db`，新写入的敏感字段使用 AES-256-GCM 加密。未配置密钥时，服务会以 600 权限生成 `./data/.secret-key`。升级前可将停服后的数据库和对应密钥一并备份，作为回退旧版本的恢复点。
+## 远程部署
 
----
+### 使用 npx
 
-## 工具
-
-对外暴露 **14 个工具**，按「读写分离」组织：只读与写入操作位于不同工具，便于客户端对写入操作做权限控制。所有工具返回 JSON。
-
-| 类别 | 工具 |
-| --- | --- |
-| 内容 | `wechat_content_read` / `wechat_content_write` — 草稿与发布 |
-| 素材 | `wechat_media_read` / `wechat_media_write` — 永久/临时素材、图文内图片 |
-| 用户 | `wechat_audience_read` / `wechat_audience_write` — 粉丝、标签、黑名单 |
-| 互动 | `wechat_engagement_read` / `wechat_engagement_write` — 文章评论 |
-| 消息 | `wechat_messaging_read` / `wechat_messaging_write` — 模板/客服/订阅/群发 |
-| 数据 | `wechat_statistics` — 发表内容、消息、接口统计（只读） |
-| 长尾 | `search_actions` + `execute_read_action` / `execute_write_action` |
-
-每个域工具用一个 `action` 参数选择具体操作，例如：
-
-```
-wechat_content_read  { "action": "list", "count": 10 }     # 列出草稿
-wechat_content_write { "action": "add", "articles": [...] } # 新建草稿
-wechat_content_write { "action": "submit", "mediaId": "..." } # 提交发布
-```
-
-菜单、二维码、短链、客服账号、账号配额、自动回复、商品卡片、认证配置等长尾能力未单独建工具，先用 `search_actions` 检索动作 ID（共 101 个），再用 `execute_read_action` / `execute_write_action` 执行。服务端 `instructions` 已说明该用法。
-
----
-
-## 配置
-
-| 环境变量 | 说明 |
-| --- | --- |
-| `WECHAT_APP_ID` / `WECHAT_APP_SECRET` | 公众号凭据（也可用 `-a` / `-s`） |
-| `WECHAT_MCP_SECRET_KEY` | 敏感字段加密密钥；未设置时自动生成本地密钥 |
-| `WECHAT_MCP_SECRET_KEY_FILE` | 本地密钥文件路径，默认 `./data/.secret-key` |
-| `DB_PATH` | 数据库路径，默认 `./data/wechat-mcp.db` |
-| `MCP_HTTP_TOKEN` | HTTP/SSE 模式下的 Bearer 鉴权令牌 |
-| `MCP_HTTP_ALLOW_ANONYMOUS` | 设为 `1` 时允许未设 token 的 http/sse 监听非回环地址（默认拒绝，仅监听 127.0.0.1） |
-| `CORS_ORIGIN` | 浏览器来源白名单，填写完整的 HTTP(S) origin（逗号分隔）。携带 Origin 的请求必须命中白名单，无 Origin 的原生客户端按 Bearer 规则访问 |
-| `LOG_LEVEL` | 日志级别，默认 `INFO`。调试时设为 `DEBUG` |
-
-AppID / AppSecret 获取：微信公众平台 → 开发 → 基本配置。
-
----
-
-## 远程部署（Streamable HTTP）
+在服务器设置以下环境变量，再启动 Streamable HTTP 服务。示例将服务绑定到回环地址，适用于通过同机反向代理提供 HTTPS。
 
 ```bash
-export WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret
-export MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
-CORS_ORIGIN=https://your-client.example \
-npx wechat-official-account-mcp mcp -m http -p 3000
+export WECHAT_APP_ID='your_app_id'
+export WECHAT_APP_SECRET='your_app_secret'
+export MCP_HTTP_TOKEN='your_random_bearer_token'
+
+npx -y wechat-official-account-mcp mcp -m http --host 127.0.0.1 -p 3000
 ```
 
-| 端点 | 说明 |
+客户端连接 `https://your-server.example/mcp`，并配置请求头 `Authorization: Bearer <MCP_HTTP_TOKEN>`。反向代理需转发 `Authorization` 并支持流式响应。浏览器客户端还需将自身的 Origin 加入 `CORS_ORIGIN`，例如 `https://your-client.example`。
+
+### 使用 Docker Compose
+
+在仓库根目录的 `.env` 中设置 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 和 `MCP_HTTP_TOKEN`，然后运行 `docker compose up -d --build`。默认将端口映射到宿主机的 `127.0.0.1:3000`，并将数据持久化到 `./data/`。
+
+健康检查可用 `curl -fsS http://127.0.0.1:3000/healthz`。要验证公众号鉴权和上游连接，请从 MCP 客户端执行一次草稿数量查询。
+
+| 端点 | 用途 |
 | --- | --- |
-| `POST /mcp` | MCP 端点（无状态） |
-| `GET /healthz` | 探活，不鉴权 |
-| `POST /upload?filename=cover.jpg&type=image` | 上传永久素材，直接提交文件字节，使用同一 Bearer 令牌 |
+| `POST /mcp` | 无状态的 MCP 端点，JSON 请求体上限为 4 MiB |
+| `GET /healthz` | 免鉴权的服务探活 |
+| `POST /upload?filename=cover.png&type=image` | 使用同一 Bearer 令牌，提交文件原始字节并设置对应的 `Content-Type`（如 `image/png`）。请求体上限为 10 MiB，实际素材大小仍受类型限制 |
 
-本地 stdio 模式支持 `filePath`。HTTP/SSE 工具上传请传入 Base64 编码的 `fileData`。Streamable HTTP 的 MCP 请求体上限为 4 MiB，较大的永久素材可通过 `/upload` 提交。
+已有旧 SSE 客户端可用 `-m sse` 接入。新接入使用 Streamable HTTP。
 
-> ⚠️ **微信 IP 白名单**：公众号 API 要求调用方 IP 在账号后台白名单内，否则报 `40164 invalid ip`。
-> 部署到服务器后，需把该服务器出口 IP 加入「公众号后台 → 开发 → 基本配置 → IP 白名单」。
+## 常用操作
 
-`--mode sse` 保留但已废弃（被 MCP 规范取代），鉴权与 CORS 行为同 `http`，建议改用 `http`。
+### 上传封面并创建草稿
 
-使用 Docker 时，在项目根目录的 `.env` 中设置 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 和 `MCP_HTTP_TOKEN`，再运行 `docker compose up -d`。默认将容器端口映射到宿主机的 `127.0.0.1:3000`。
-systemd + nginx 常驻部署的配置与运维步骤与环境强相关，不入库，保存在本地 `deploy/`。
+1. 调用 `wechat_media_write`。HTTP/SSE 客户端将图片字节编码为 Base64 后填入 `fileData`。本地 stdio 客户端也可用 `filePath` 指定普通文件。
 
----
+   ```json
+   {
+     "action": "add",
+     "type": "image",
+     "fileName": "cover.png",
+     "fileData": "BASE64_IMAGE"
+   }
+   ```
+
+2. 将上传返回的 `mediaId` 填入 `thumbMediaId`，调用 `wechat_content_write` 创建草稿。
+
+   ```json
+   {
+     "action": "add",
+     "articles": [
+       {
+         "articleType": "news",
+         "title": "文章标题",
+         "content": "<p>这里填写文章正文。</p>",
+         "thumbMediaId": "IMAGE_MEDIA_ID"
+       }
+     ]
+   }
+   ```
+
+3. 使用创建草稿返回的 `mediaId`，调用 `wechat_content_read` 的 `draft_get` 回读内容和封面。正式发布时，将同一个草稿 ID 传给 `wechat_content_write` 的 `submit`。
+
+当 Base64 请求超过 `/mcp` 的请求体上限时，可用 HTTP 的 `/upload` 直接上传文件，再用返回的 `mediaId` 创建草稿。图文正文内的图片可通过 `execute_write_action` 执行 `wechat_upload_img` 上传，返回的 URL 可用于正文 HTML。
+
+### 工具索引
+
+MCP 服务提供 14 个工具和 101 个动作。域工具用 `action` 选择操作，业务结果以 JSON 返回。
+
+| 类别 | 只读 | 写入 |
+| --- | --- | --- |
+| 草稿与发布 | `wechat_content_read` | `wechat_content_write` |
+| 永久与临时素材 | `wechat_media_read` | `wechat_media_write` |
+| 粉丝、标签和黑名单 | `wechat_audience_read` | `wechat_audience_write` |
+| 文章评论 | `wechat_engagement_read` | `wechat_engagement_write` |
+| 模板、客服、订阅和群发消息 | `wechat_messaging_read` | `wechat_messaging_write` |
+| 发表内容、消息和接口统计 | `wechat_statistics` | — |
+| 菜单、二维码、账号配额等其他动作 | `execute_read_action` | `execute_write_action` |
+
+使用 `search_actions` 按关键词检索其他动作，将返回的 ID 填入相应工具的 `action_id`，再通过 `params` 传入参数。域内重名动作使用限定名称，例如 `draft_get` 和 `publish_get`。
+
+## 配置与数据
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `WECHAT_APP_ID`、`WECHAT_APP_SECRET` | 公众号凭据。通过环境变量提供，避免 AppSecret 出现在进程参数中 |
+| `MCP_HTTP_TOKEN` | HTTP/SSE 的 Bearer 令牌，HTTP 上传端点共用 |
+| `CORS_ORIGIN` | 逗号分隔的 HTTP(S) Origin 白名单，值为协议、主机和可选端口，例如 `https://your-client.example` |
+| `MCP_HTTP_ALLOW_ANONYMOUS` | 无 Bearer 令牌时，默认仅监听 `127.0.0.1`。设为 `1` 可允许无鉴权的非回环监听 |
+| `DB_PATH` | SQLite 路径，默认是服务工作目录下的 `data/wechat-mcp.db` |
+| `WECHAT_MCP_SECRET_KEY` | 凭据加密密钥，优先使用此环境变量 |
+| `WECHAT_MCP_SECRET_KEY_FILE` | 密钥文件路径，默认是数据库所在目录的 `.secret-key` |
+| `WECHAT_STABLE_TOKEN` | 设为 `true` 启用微信稳定版 Access Token 接口 |
+| `LOG_LEVEL` | 默认 `INFO`，排查问题时可设为 `DEBUG`。stdio 模式的日志写入 stderr |
+
+新写入的敏感凭据使用 AES-256-GCM 加密。使用本地密钥文件时，服务会以 `0600` 权限生成缺失的文件。备份数据时一并保存数据库和对应密钥。
+
+## 升级到 3.0
+
+- 检查 Node.js 版本。如果客户端配置固定在 2.x，可将包参数改为 `wechat-official-account-mcp@3`，再重启客户端。
+- 停止旧服务后备份 SQLite 数据库和加密密钥，再用原数据路径启动新版。新版可读取旧密文。回退时使用升级前的数据库及配套密钥。
+- HTTP/SSE 客户端用 `fileData` 上传图片，服务端 `filePath` 仅适用于本地 stdio。
+- HTTP/SSE 会对携带 Origin 且未命中白名单的请求返回 `403`。
+
+## 常见问题
+
+| 现象 | 检查项 |
+| --- | --- |
+| `401 Unauthorized` | 核对客户端的 Bearer 令牌和反向代理是否转发 `Authorization` 请求头 |
+| `403 Forbidden origin` | 将浏览器实际发送的 Origin 加入 `CORS_ORIGIN`。Origin 由协议、主机和可选端口组成 |
+| 微信接口错误 `40164` | 将服务所在机器的出口 IP 加入微信公众平台白名单 |
+| `413 Request body too large` | 核对代理和应用的请求体大小限制。上传较大的永久素材时使用 `/upload` |
+| 探活成功但工具调用失败 | 用草稿数量查询检查微信上游，结合工具错误和服务端日志排查 |
 
 ## 开发
 
@@ -117,20 +155,9 @@ npm run check && npm run lint && npm test
 npm run pack:dry
 ```
 
-**相关文档**：[CHANGELOG](./CHANGELOG.md) · [CLAUDE.md](./CLAUDE.md)（架构与开发规范）· [微信官方文档](https://developers.weixin.qq.com/doc/) · [MCP 规范](https://modelcontextprotocol.io/)
+`npm test` 包含生产构建、工具契约、协议和 HTTP/SSE 传输检查。
 
----
-
-## 安全
-
-- **凭据加密**：新写入的敏感凭据采用带完整性校验的 `enc:v2:` 格式；可读取旧版数据库中的 `enc:` 字段
-- **HTTP 鉴权**：`--mode http` 下设置 `MCP_HTTP_TOKEN` 后所有 `/mcp` 请求需带 `Authorization: Bearer`；未设置时只监听 `127.0.0.1`，需显式 `MCP_HTTP_ALLOW_ANONYMOUS=1` 才能无鉴权对外
-- **本地文件读取**：stdio 只读取大小在对应素材限制内的普通文件，拒绝 `..`、隐藏文件和系统目录，按真实路径校验符号链接
-- **来源校验**：HTTP/SSE 对白名单外的 Origin 返回 403
-- **输入校验**：工具参数经 Zod 校验，图文内容会过滤 `script`、`iframe`、`embed` 和 `object` 标签
-- **凭据不外泄**：`wechat_auth` 的返回只含 `appId` 与布尔标记，不返回任何密钥或令牌
-
----
+[开发者指南](./CLAUDE.md) · [微信官方文档](https://developers.weixin.qq.com/doc/) · [MCP 规范](https://modelcontextprotocol.io/)
 
 ## 许可证
 
