@@ -1,0 +1,45 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "description": "Manage a WeChat Official Account: drafts, publishing, media, followers, comments and analytics.",
+  "name": "io.github.xwang152-jack/wechat-official-account-mcp",
+  "packages": [
+    {
+      "environmentVariables": [
+        {
+          "description": "WeChat Official Account AppID, from the WeChat Official Account Platform (Development > Basic Configuration)",
+          "isRequired": true,
+          "isSecret": false,
+          "name": "WECHAT_APP_ID"
+        },
+        {
+          "description": "WeChat Official Account AppSecret, from the WeChat Official Account Platform (Development > Basic Configuration)",
+          "isRequired": true,
+          "isSecret": true,
+          "name": "WECHAT_APP_SECRET"
+        }
+      ],
+      "identifier": "wechat-official-account-mcp",
+      "packageArguments": [
+        {
+          "description": "Start the MCP server (stdio transport by default)",
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "registryType": "npm",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "version": "3.1.0"
+    }
+  ],
+  "repository": {
+    "source": "github",
+    "url": "https://github.com/xwang152-jack/wechat-official-account-mcp"
+  },
+  "title": "WeChat Official Account",
+  "version": "3.1.0",
+  "websiteUrl": "https://github.com/xwang152-jack/wechat-official-account-mcp"
+}
