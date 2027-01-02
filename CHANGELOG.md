@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.1.1 (2027-01-02)
+
+### 改进
+
+- package.json 增加 `mcpName`，为上架官方 MCP Registry 做准备。
+- README 增加徽章与 Claude Desktop、Claude Code、Cursor、VS Code 接入配置，新增英文 README。
+
 ## v3.1.0 (2026-12-26)
 
 ### 新增

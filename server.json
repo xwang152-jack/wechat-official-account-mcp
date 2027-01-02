@@ -32,7 +32,7 @@
       "transport": {
         "type": "stdio"
       },
-      "version": "3.1.0"
+      "version": "3.1.1"
     }
   ],
   "repository": {
@@ -40,6 +40,6 @@
     "url": "https://github.com/xwang152-jack/wechat-official-account-mcp"
   },
   "title": "WeChat Official Account",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "websiteUrl": "https://github.com/xwang152-jack/wechat-official-account-mcp"
 }
