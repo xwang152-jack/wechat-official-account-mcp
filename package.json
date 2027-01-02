@@ -2,14 +2,24 @@
   "name": "wechat-official-account-mcp",
   "version": "3.1.0",
   "type": "module",
-  "description": "微信公众号 MCP 服务 - 为 AI 应用提供完整的微信公众号 API 集成（14 个读写分离工具，覆盖 101 个动作）",
+  "description": "微信公众号 MCP 服务 - WeChat Official Account MCP server: 14 read/write-separated tools covering 101 actions for drafts, publishing, media, followers, comments, messaging and analytics",
+  "mcpName": "io.github.xwang152-jack/wechat-official-account-mcp",
   "keywords": [
     "wechat",
+    "wechat-official-account",
+    "official-account",
     "mcp",
+    "mcp-server",
+    "model-context-protocol",
     "ai",
+    "ai-agent",
     "api",
-    "typescript",
-    "official-account"
+    "claude",
+    "claude-desktop",
+    "claude-code",
+    "cursor",
+    "vscode",
+    "typescript"
   ],
   "author": "xwang152-jack <xwang152@163.com>",
   "license": "MIT",
@@ -20,7 +30,8 @@
   "types": "./dist/src/index.d.ts",
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "README.en.md"
   ],
   "engines": {
     "node": "^22.13.0 || >=24"

@@ -1,6 +1,15 @@
 # 微信公众号 MCP 服务
 
+[![npm version](https://img.shields.io/npm/v/wechat-official-account-mcp.svg)](https://www.npmjs.com/package/wechat-official-account-mcp)
+[![npm downloads](https://img.shields.io/npm/dm/wechat-official-account-mcp.svg)](https://www.npmjs.com/package/wechat-official-account-mcp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/xwang152-jack/wechat-official-account-mcp?style=social)](https://github.com/xwang152-jack/wechat-official-account-mcp)
+
+简体中文 | [English](./README.en.md)
+
 通过 Claude Desktop、Cursor 等 MCP 客户端管理微信公众号的草稿、发布和素材，也可查询粉丝、评论和运营数据。
+
+> WeChat Official Account MCP server — 14 read/write-separated tools covering 101 actions (drafts, publishing, media, followers, comments, messaging, analytics) for Claude, Cursor and any MCP client, over stdio or Streamable HTTP.
 
 [npm 包](https://www.npmjs.com/package/wechat-official-account-mcp) · [GitHub Releases](https://github.com/xwang152-jack/wechat-official-account-mcp/releases) · [更新日志](./CHANGELOG.md)
 
@@ -13,7 +22,11 @@
 
 ## 本地接入
 
-以 Claude Desktop 为例，在 `claude_desktop_config.json` 中添加以下配置，替换公众号凭据并重启客户端。
+以下配置中的 `your_app_id`、`your_app_secret` 均为占位符，替换为你自己的公众号凭据。**不要把真实 AppSecret 提交到 Git 仓库**；会进入版本库的项目级配置文件（如 `.muse/mcp.json`、`.vscode/mcp.json`）请使用下文的环境变量引用或输入提示写法。
+
+### Claude Desktop
+
+在 `claude_desktop_config.json` 中添加以下配置，替换公众号凭据并重启客户端。
 
 ```json
 {
@@ -24,6 +37,67 @@
       "env": {
         "WECHAT_APP_ID": "your_app_id",
         "WECHAT_APP_SECRET": "your_app_secret"
+      }
+    }
+  }
+}
+```
+
+### Claude Code
+
+一行命令添加（默认仅当前项目可用；加 `--scope user` 可在所有项目中使用）：
+
+```bash
+claude mcp add --env WECHAT_APP_ID=your_app_id WECHAT_APP_SECRET=your_app_secret --transport stdio wechat-official-account -- npx -y wechat-official-account-mcp mcp
+```
+
+### Cursor
+
+在项目根目录创建 `.muse/mcp.json`（或全局配置 `~/.cursor/mcp.json`）。下面用 `${env:...}` 引用本机环境变量，配置文件本身不含真实凭据，可安全提交到仓库；使用前先在本机设置 `WECHAT_APP_ID` 和 `WECHAT_APP_SECRET` 环境变量。
+
+```json
+{
+  "mcpServers": {
+    "wechat-official-account": {
+      "command": "npx",
+      "args": ["-y", "wechat-official-account-mcp", "mcp"],
+      "env": {
+        "WECHAT_APP_ID": "${env:WECHAT_APP_ID}",
+        "WECHAT_APP_SECRET": "${env:WECHAT_APP_SECRET}"
+      }
+    }
+  }
+}
+```
+
+### VS Code
+
+在项目根目录创建 `.vscode/mcp.json`。注意 VS Code 的顶层键是 `servers`（不是 `mcpServers`），且需要声明 `"type": "stdio"`。下面用 `inputs` 让 VS Code 在首次启动时提示输入凭据并安全保存，配置文件里不出现真实 AppSecret。
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "wechat-app-id",
+      "description": "微信公众号 AppID",
+      "password": false
+    },
+    {
+      "type": "promptString",
+      "id": "wechat-app-secret",
+      "description": "微信公众号 AppSecret",
+      "password": true
+    }
+  ],
+  "servers": {
+    "wechat-official-account": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "wechat-official-account-mcp", "mcp"],
+      "env": {
+        "WECHAT_APP_ID": "${input:wechat-app-id}",
+        "WECHAT_APP_SECRET": "${input:wechat-app-secret}"
       }
     }
   }
