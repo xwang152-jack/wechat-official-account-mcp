@@ -4,6 +4,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/wechat-official-account-mcp.svg)](https://www.npmjs.com/package/wechat-official-account-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/xwang152-jack/wechat-official-account-mcp?style=social)](https://github.com/xwang152-jack/wechat-official-account-mcp)
+[![xwang152-jack/wechat-official-account-mcp MCP server](https://glama.ai/mcp/servers/xwang152-jack/wechat-official-account-mcp/badges/score.svg)](https://glama.ai/mcp/servers/xwang152-jack/wechat-official-account-mcp)
 
 简体中文 | [English](./README.en.md)
 
